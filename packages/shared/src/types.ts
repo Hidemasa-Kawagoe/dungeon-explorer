@@ -57,6 +57,8 @@ export interface Floor {
 	events?: Record<string, import("./events").CellEvent>;
 	/** Random-encounter settings; absent = the built-in default table. */
 	encounter?: import("./events").EncounterConfig;
+	/** Scene id (from the dungeon's scenario) played when the player arrives on this floor. */
+	onEnter?: string;
 }
 
 export interface Dungeon {
@@ -66,6 +68,8 @@ export interface Dungeon {
 	startPoint: PlayerState;
 	floors: Floor[];
 	updatedAt: string;
+	/** Scenario text (.scn). Stored as its own R2 object per revision. */
+	scenario?: string;
 }
 
 export interface PlayerSave {
@@ -97,6 +101,8 @@ export interface DungeonManifest {
 	updatedAt: string;
 	updatedBy?: string;
 	publishedBy?: string;
+	/** true when r{revision}/scenario.scn exists */
+	hasScenario?: boolean;
 }
 
 /** Entry of the public list in KV `dungeon:index`. */

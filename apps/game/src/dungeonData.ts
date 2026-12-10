@@ -1,4 +1,4 @@
-import { ID_PATTERN, type DungeonManifest, type Floor } from "@dungeon/shared";
+import { ID_PATTERN, parseScenario, type DungeonManifest, type Floor, type Scenario } from "@dungeon/shared";
 
 /**
  * Published floors are immutable per revision, so they can be cached in the isolate. Only the
@@ -8,6 +8,7 @@ const MANIFEST_TTL_MS = 30_000;
 const MAX_CACHED_FLOORS = 64;
 const manifests = new Map<string, { at: number; value: DungeonManifest | null }>();
 const floors = new Map<string, Floor>();
+const scenarios = new Map<string, Scenario | null>();
 
 async function loadManifest(env: Env, id: string): Promise<DungeonManifest | null> {
 	const hit = manifests.get(id);
@@ -35,8 +36,27 @@ export async function loadFloor(env: Env, dungeonId: string, floor: number): Pro
 	return f;
 }
 
+/** The parsed scenario of the current published revision, or null (none, or it fails to parse). */
+export async function loadScenario(env: Env, dungeonId: string): Promise<Scenario | null> {
+	if (!ID_PATTERN.test(dungeonId)) return null;
+	const m = await loadManifest(env, dungeonId);
+	if (!m?.hasScenario) return null;
+	const key = `${dungeonId}:${m.revision}`;
+	if (scenarios.has(key)) return scenarios.get(key)!;
+	const obj = await env.PUBLISHED.get(`dungeons/${dungeonId}/r${m.revision}/scenario.scn`);
+	let sc: Scenario | null = null;
+	if (obj) {
+		const r = parseScenario(await obj.text());
+		sc = r.errors.length === 0 ? r.scenario : null; // published text was validated; refuse anything that is not clean
+	}
+	if (scenarios.size >= 32) scenarios.delete(scenarios.keys().next().value!);
+	scenarios.set(key, sc);
+	return sc;
+}
+
 /** Test hook: forget everything cached. */
 export function clearDungeonCache() {
 	manifests.clear();
 	floors.clear();
+	scenarios.clear();
 }

@@ -161,6 +161,7 @@ export function resizeFloor(f: Floor, width: number, height: number): Floor {
 		if (ex! < width && ey! < height) (n.events ??= {})[k] = v;
 	}
 	if (f.encounter) n.encounter = f.encounter;
+	if (f.onEnter) n.onEnter = f.onEnter;
 	return normalizeEdges(n);
 }
 

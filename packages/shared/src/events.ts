@@ -3,6 +3,7 @@
  * Both live on the Floor as optional fields, so floors published before this phase stay valid.
  */
 import { MONSTERS } from "./combat";
+import { isSceneId } from "./scenario";
 import { getCell, inBounds } from "./floor";
 import { CellType, type Dungeon, type Floor } from "./types";
 
@@ -29,11 +30,13 @@ export type CellEvent =
 	| { type: "pit"; to: Destination; amount: number }
 	| { type: "spinner" }
 	/** A fixed fight that happens once per player. */
+	/** Plays a scene of the dungeon's scenario (see scenario.ts). */
+	| { type: "scenario"; scene: string }
 	| { type: "boss"; monsters: { monsterId: string; count: number }[]; text?: string };
 
-export const EVENT_TYPES = ["message", "damage", "teleport", "pit", "spinner", "boss"] as const;
+export const EVENT_TYPES = ["message", "damage", "teleport", "pit", "spinner", "scenario", "boss"] as const;
 export const EVENT_NAMES: Readonly<Record<CellEvent["type"], string>> = {
-	message: "メッセージ", damage: "ダメージ床", teleport: "テレポーター", pit: "落とし穴", spinner: "回転床", boss: "ボス戦",
+	message: "メッセージ", damage: "ダメージ床", teleport: "テレポーター", pit: "落とし穴", spinner: "回転床", scenario: "シナリオ", boss: "ボス戦",
 };
 
 export interface EncounterEntry {
@@ -75,6 +78,8 @@ export function eventProblem(v: unknown): string | null {
 			return destinationProblem(v.to);
 		case "spinner":
 			return null;
+		case "scenario":
+			return typeof v.scene === "string" && isSceneId(v.scene) ? null : "scenario event needs a valid scene id";
 		case "boss": {
 			if (!Array.isArray(v.monsters) || v.monsters.length < 1 || v.monsters.length > MAX_BOSS_GROUPS) return `boss needs 1..${MAX_BOSS_GROUPS} monster groups`;
 			for (const m of v.monsters) {
@@ -123,6 +128,7 @@ export function floorExtrasShape(f: Record<string, unknown>): string[] {
 		const p = encounterProblem(f.encounter);
 		if (p) out.push(p);
 	}
+	if (f.onEnter !== undefined && (typeof f.onEnter !== "string" || !isSceneId(f.onEnter))) out.push("onEnter must be a scene id");
 	return out;
 }
 

@@ -1,6 +1,7 @@
 import { bfsDistances } from "./bfs";
 import { edgeCells, getCell, inBounds, isPassableCell } from "./floor";
 import { CellType, EdgeType, type Dungeon, type Floor } from "./types";
+import { validateScenario, utf8Length, SCN_LIMITS } from "./scenario";
 import { floorExtrasShape, validateEventTargets, validateFloorEvents } from "./events";
 
 export const LIMITS = { minSize: 5, maxSize: 64, maxFloors: 20 } as const;
@@ -93,6 +94,7 @@ export function validateDungeon(d: Dungeon, opts: ValidateOptions = {}): string[
 		}
 	}
 	e.push(...validateEventTargets(d));
+	e.push(...validateScenarioRefs(d));
 	if (e.length || !opts.forPublish) return e;
 
 	// Reachability across floors: BFS per floor from entry points, expanded via links.
@@ -129,6 +131,29 @@ export function validateDungeon(d: Dungeon, opts: ValidateOptions = {}): string[
 	return e;
 }
 
+/** Scenario text, and every scene id used by a cell event or a floor's onEnter must exist in it. */
+export function scenarioReferences(d: Dungeon): { scene: string; where: string }[] {
+	const out: { scene: string; where: string }[] = [];
+	for (const f of d.floors) {
+		if (f.onEnter) out.push({ scene: f.onEnter, where: `floor ${f.index}: onEnter` });
+		for (const [k, ev] of Object.entries(f.events ?? {})) if (ev.type === "scenario") out.push({ scene: ev.scene, where: `floor ${f.index}: event at (${k})` });
+	}
+	return out;
+}
+
+function validateScenarioRefs(d: Dungeon): string[] {
+	const refs = scenarioReferences(d);
+	const e: string[] = [];
+	if (d.scenario === undefined || d.scenario === "") {
+		for (const r of refs) e.push(`${r.where}: scene "${r.scene}" is used but the dungeon has no scenario`);
+		return e;
+	}
+	const rep = validateScenario(d.scenario, refs.map((r) => r.scene));
+	e.push(...rep.errors.map((m) => `scenario: ${m}`));
+	for (const r of refs) if (!rep.sceneIds.includes(r.scene)) e.push(`${r.where}: scene "${r.scene}" does not exist in the scenario`);
+	return e;
+}
+
 const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
 const isIntArray = (v: unknown): v is number[] => Array.isArray(v) && v.every(isInt);
 
@@ -146,6 +171,7 @@ export function validateDungeonShape(x: unknown): string[] {
 	if (!sp || !isInt(sp.floor) || !isInt(sp.x) || !isInt(sp.y) || !isInt(sp.dir) || sp.dir < 0 || sp.dir > 3) {
 		e.push("startPoint must be {floor,x,y,dir}");
 	}
+	if (d.scenario !== undefined && (typeof d.scenario !== "string" || utf8Length(d.scenario) > SCN_LIMITS.bytes)) e.push("scenario must be a string of at most 64KB");
 	if (!Array.isArray(d.floors)) return [...e, "floors must be an array"];
 	d.floors.forEach((f: unknown, i: number) => {
 		const g = f as Record<string, unknown> | null;

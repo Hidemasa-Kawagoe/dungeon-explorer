@@ -1,5 +1,5 @@
 import { ID_PATTERN, eventKey, eventProblem, encounterProblem } from "@dungeon/shared";
-import { loadFloor } from "../dungeonData";
+import { loadFloor, loadScenario } from "../dungeonData";
 import { issueCode, redeemCode } from "./recovery";
 import { error, json, readJson, sameOrigin } from "../http";
 import type { PlayerIdentity } from "../player";
@@ -29,6 +29,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
  * /api/player/cast                  POST   {casterId, spellId, targetId} heal/revive outside battle
  * /api/player/equip                 POST   {characterId, index} toggle equip
  * /api/player/step                  POST   {dungeonId, floor} one step taken; may start a fight
+ * /api/player/scenario/start       POST   {dungeonId, floor, x?, y?} play the scene of that cell event (or the floor's onEnter)
+ * /api/player/scenario/choose      POST   {dungeonId, index} answer the pending choice
  * /api/player/event                 POST   {dungeonId, floor, x, y} stepped on an event cell (server verifies it)
  * /api/player/recovery/issue        POST   new recovery code (replaces the old one)
  * /api/player/recovery/redeem       POST   {code} become that player (sets the cookie)
@@ -79,6 +81,31 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 		const f = typeof body.dungeonId === "string" ? await loadFloor(env, body.dungeonId, Number(body.floor)) : null;
 		const cfg = f?.encounter && !encounterProblem(f.encounter) ? f.encounter : null;
 		return fromResult(await stub(env, who).step(body.dungeonId, body.floor, cfg));
+	}
+
+	if (a === "scenario" && (id === "start" || id === "choose") && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		const { dungeonId, floor, x, y, index } = body;
+		if (typeof dungeonId !== "string" || !ID_PATTERN.test(dungeonId)) return error(400, "dungeonId が不正です");
+		const sc = await loadScenario(env, dungeonId);
+		const idle = json({ ok: true, scenario: { started: false, steps: [], choice: null, truncated: false } }, noStore);
+		if (!sc) return id === "start" ? idle : error(400, "シナリオがありません");
+		if (id === "choose") return fromResult(await stub(env, who).chooseScenario(dungeonId, index, sc));
+		// The scene comes from the published floor, never from the client: a cell event at (x,y), or the floor's onEnter.
+		if (!Number.isInteger(floor) || (floor as number) < 0 || (floor as number) > 19) return error(400, "floor が不正です");
+		const f = await loadFloor(env, dungeonId, floor as number);
+		if (!f) return idle;
+		let scene: string | undefined;
+		if (x === undefined && y === undefined) scene = f.onEnter;
+		else {
+			if (![x, y].every((n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 64)) return error(400, "座標が不正です");
+			const ev = f.events?.[eventKey(x as number, y as number)];
+			scene = ev?.type === "scenario" ? ev.scene : undefined;
+		}
+		if (!scene) return idle;
+		return fromResult(await stub(env, who).startScenario(dungeonId, scene, sc));
 	}
 
 	if (a === "event" && !id && method === "POST") {

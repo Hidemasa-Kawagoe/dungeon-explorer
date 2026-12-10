@@ -2,8 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import {
 	ENCOUNTER_RATE, ID_PATTERN, bossFlag, generateFixedEncounter, encounterTableFor, addCharacter, buyItem, castField, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
 	isAlive, normalizeRoster, parseRoundInput, renameCharacter, resolveRound, reviveAtTemple, rollBonus, rollEncounterStep,
-	sellItem, setParty, stayAtInn, toggleEquip,
-	type CellEvent, type Character, type Combat, type Destination, type EncounterConfig, type CombatEvent, type CreateInput, type Outcome, type Roster,
+	sellItem, setParty, stayAtInn, toggleEquip, canStart, runScene, runChoice, SCN_LIMITS,
+	type CellEvent, type Pending, type RunResult, type Scenario, type Step, type FlagEnv, type Character, type Combat, type Destination, type EncounterConfig, type CombatEvent, type CreateInput, type Outcome, type Roster,
 } from "@dungeon/shared";
 
 export type EventOutcome =
@@ -13,6 +13,14 @@ export type EventOutcome =
 	| { kind: "move"; to: Destination; text: string; roster: Roster; wipe: boolean }
 	| { kind: "spin"; dir: 0 | 1 | 2 | 3 }
 	| { kind: "boss"; combat: Combat; text: string };
+
+export interface ScenarioOutput {
+	started: boolean;
+	steps: Step[];
+	/** a choice to show after the steps (the answers go to /scenario/choose) */
+	choice: { prompt: string; options: string[] } | null;
+	truncated: boolean;
+}
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -96,6 +104,68 @@ export class PlayerDO extends DurableObject<Env> {
 		return { ok: true, combat: r.combat, outcome: r.outcome, events: r.events, roster, ...(r.rewards ? { rewards: r.rewards } : {}) };
 	}
 
+	// ---- scenario flags -----------------------------------------------------
+	private flagsOf(dungeonId: string): Record<string, number> {
+		const v = this.ctx.storage.kv.get<Record<string, number>>(`flags:${dungeonId}`);
+		return v && typeof v === "object" ? v : {};
+	}
+
+	/** Flag access for one dungeon. Reads of "sys.boss.F_X_Y" come from the cleared-boss list. */
+	private flagEnv(dungeonId: string): FlagEnv & { flags: Record<string, number>; dirty: () => boolean } {
+		const flags = this.flagsOf(dungeonId);
+		const cleared = new Set(this.cleared(dungeonId));
+		let changed = false;
+		return {
+			flags,
+			dirty: () => changed,
+			get: (name) => {
+				const m = /^sys\.boss\.(\d+)_(\d+)_(\d+)$/.exec(name);
+				if (m) return cleared.has(`${m[1]}:${m[2]},${m[3]}`) ? 1 : 0;
+				return flags[name] ?? 0;
+			},
+			set: (name, v) => {
+				if (!(name in flags) && v === 0) return;
+				if (!(name in flags) && Object.keys(flags).length >= SCN_LIMITS.flags) return;
+				if (v === 0) delete flags[name]; else flags[name] = v;
+				changed = true;
+			},
+		};
+	}
+
+	private finishScenario(dungeonId: string, env: ReturnType<PlayerDO["flagEnv"]>, r: RunResult): ScenarioOutput {
+		if (env.dirty()) this.ctx.storage.kv.put(`flags:${dungeonId}`, env.flags);
+		if (r.pending) this.ctx.storage.kv.put("scn:pending", { dungeonId, pending: r.pending });
+		else this.ctx.storage.kv.delete("scn:pending");
+		return {
+			started: true, steps: r.steps, truncated: r.truncated,
+			choice: r.pending ? { prompt: r.pending.prompt, options: r.pending.options.map((o) => o.label) } : null,
+		};
+	}
+
+	/** Start a scene (the Worker has already checked that this player's position really triggers it). */
+	startScenario(dungeonId: string, sceneId: string, sc: Scenario): Result<{ scenario: ScenarioOutput }> {
+		const none = { ok: true as const, scenario: { started: false, steps: [], choice: null, truncated: false } };
+		const scene = sc.scenes[sceneId];
+		if (!scene || this.loadCombat()) return none;
+		const seenKey = `seen:${dungeonId}`;
+		const seen = this.ctx.storage.kv.get<string[]>(seenKey) ?? [];
+		const env = this.flagEnv(dungeonId);
+		if (!canStart(scene, env, seen.includes(sceneId))) return none;
+		if (scene.once) this.ctx.storage.kv.put(seenKey, [...seen, sceneId].slice(-SCN_LIMITS.scenes));
+		return { ok: true, scenario: this.finishScenario(dungeonId, env, runScene(sc, sceneId, env)) };
+	}
+
+	/** Answer the pending choice. */
+	chooseScenario(dungeonId: string, index: unknown, sc: Scenario): Result<{ scenario: ScenarioOutput }> {
+		const p = this.ctx.storage.kv.get<{ dungeonId: string; pending: Pending }>("scn:pending");
+		if (!p || p.dungeonId !== dungeonId) return { ok: false, error: "選択待ちのシナリオがありません" };
+		if (!Number.isInteger(index)) return { ok: false, error: "選択が不正です" };
+		const env = this.flagEnv(dungeonId);
+		const r = runChoice(sc, p.pending, index as number, env);
+		if (!r) return { ok: false, error: "選択が不正です" };
+		return { ok: true, scenario: this.finishScenario(dungeonId, env, r) };
+	}
+
 	private cleared(dungeonId: string): string[] {
 		const v = this.ctx.storage.kv.get<string[]>(`cleared:${dungeonId}`);
 		return Array.isArray(v) ? v : [];
@@ -146,6 +216,8 @@ export class PlayerDO extends DurableObject<Env> {
 				this.save(roster);
 				return { ok: true, outcome: { kind: "move", to: ev.to, text: `落とし穴だ! ${r.text}`.trim(), roster, wipe: r.wipe } };
 			}
+			case "scenario": // handled by /scenario/start, which re-checks the cell itself
+				return { ok: true, outcome: { kind: "none" } };
 			case "boss": {
 				const flag = bossFlag(floor, x, y);
 				if (this.cleared(dungeonId).includes(flag) || !members.some(isAlive)) return { ok: true, outcome: { kind: "none" } };

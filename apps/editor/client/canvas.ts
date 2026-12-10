@@ -20,7 +20,7 @@ export function computeView(f: Floor, w: number, h: number): View {
 	return { size, ox: Math.floor((w - size * f.width) / 2), oy: Math.floor((h - size * f.height) / 2) };
 }
 
-const EVENT_GLYPH = { message: "文", damage: "罠", teleport: "転", pit: "穴", spinner: "回", boss: "魔" } as const;
+const EVENT_GLYPH = { message: "文", damage: "罠", teleport: "転", pit: "穴", spinner: "回", scenario: "語", boss: "魔" } as const;
 
 const C = {
 	void: "#0e0d14", voidGrid: "#1b1a26", floor: "#3a3758", open: "#4d4a72", wall: "#e0dcf5", chest: "#e0a83a",

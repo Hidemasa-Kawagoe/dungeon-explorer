@@ -4,7 +4,7 @@ import {
 } from "@dungeon/shared";
 import {
 	INDEX_KEY, PUBLISHED_INDEX_KEY, deleteRevisionsExcept, floorKey, loadDungeon, manifestKey, putJson,
-	readDraftIndex, readJsonObject, toManifest,
+	putScenario, readDraftIndex, readJsonObject, toManifest,
 } from "../store";
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; status: number; error: string; errors?: string[]; revision?: number };
@@ -55,6 +55,7 @@ export class DungeonEditorLock extends DurableObject<Env> {
 		const saved: Dungeon = { ...d, revision, updatedAt: new Date().toISOString() };
 		// New revision's floors first, manifest last: until the manifest flips, the old version stays intact.
 		await Promise.all(saved.floors.map((f) => putJson(this.env.DRAFT, floorKey(saved.id, revision, f.index), f)));
+		if (saved.scenario) await putScenario(this.env.DRAFT, saved.id, revision, saved.scenario);
 		await putJson(this.env.DRAFT, manifestKey(saved.id), toManifest(saved, { updatedBy: email }));
 		await this.indexStub().upsertDraft({
 			id: saved.id, name: saved.name, revision, floors: saved.floors.length,
@@ -75,6 +76,7 @@ export class DungeonEditorLock extends DurableObject<Env> {
 
 			const prev = await readJsonObject<DungeonManifest>(this.env.PUBLISHED, manifestKey(id));
 			await Promise.all(d.floors.map((f) => putJson(this.env.PUBLISHED, floorKey(id, d.revision, f.index), f)));
+			if (d.scenario) await putScenario(this.env.PUBLISHED, id, d.revision, d.scenario);
 			await putJson(this.env.PUBLISHED, manifestKey(id), toManifest(d, { publishedBy: email }));
 			const entry: DungeonIndexEntry = {
 				id, name: d.name, revision: d.revision, floors: d.floors.length, publishedAt: new Date().toISOString(),

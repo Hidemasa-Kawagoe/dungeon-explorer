@@ -1,3 +1,4 @@
+import { ScenarioPlayer } from "./scenario";
 import {
 	maxSlots,
 	hasAnyVisited, markVisited, moveForward, packVisited, reconcileSave, resolveArrival,
@@ -43,6 +44,7 @@ export class Game {
 	private saveTimer: number | undefined;
 	private locked = false; // during floor transitions and fights
 	private inCombat = false;
+	private scenario = new ScenarioPlayer(document.getElementById("scenario")!);
 	private campOpen = false;
 	private camp = new Camp(
 		() => this.roster!,
@@ -88,13 +90,14 @@ export class Game {
 		this.$("hud").hidden = false;
 		this.drawParty();
 		if (this.resume) void this.fight(this.resume);
+		else void this.playScenario(this.player.floor);
 		requestAnimationFrame((t) => this.frame(t));
 	}
 
 	// ---- input -------------------------------------------------------------
 	private onKey(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
-		if (this.inCombat || this.campOpen) return; // the fight screen and party menu own the keyboard
+		if (this.inCombat || this.campOpen || this.scenario.open) return; // the fight screen, party menu and story windows own the keyboard
 		if (e.code === "KeyC" && this.mode === "explore" && !e.repeat && this.roster && !this.locked && !this.anim) {
 			e.preventDefault();
 			this.campOpen = true;
@@ -207,8 +210,12 @@ export class Game {
 	private async afterStep() {
 		const f = this.floors[this.player.floor]!;
 		const ev = f.events?.[`${this.player.x},${this.player.y}`];
-		if (!ev || this.inCombat || this.party.length === 0) return void this.checkEncounter();
 		const at = { ...this.player };
+		if (ev?.type === "scenario" && !this.inCombat) {
+			if (await this.playScenario(at.floor, at.x, at.y)) return; // the story took this step
+			return void this.checkEncounter();
+		}
+		if (!ev || this.inCombat || this.party.length === 0) return void this.checkEncounter();
 		const res = await api.stepOnEvent(this.manifest.id, at.floor, at.x, at.y);
 		if (!res.ok) return void this.checkEncounter();
 		const o = res.outcome;
@@ -240,6 +247,26 @@ export class Game {
 				if (o.text) this.toast(o.text, 2500);
 				return void this.fight(o.combat);
 		}
+	}
+
+	/** Ask the server whether a scene starts here; if so, show it. Returns true when something was played. */
+	private async playScenario(floor: number, x?: number, y?: number): Promise<boolean> {
+		if (this.inCombat || this.scenario.open) return false;
+		const id = this.manifest.id;
+		const res = await api.startScenario(id, floor, x, y);
+		if (!res.ok || !res.scenario.started) return false;
+		const wasLocked = this.locked;
+		this.locked = true;
+		this.queued = null;
+		try {
+			await this.scenario.play(res.scenario, async (i) => {
+				const r = await api.chooseScenario(id, i);
+				return r.ok ? r.scenario : null;
+			});
+		} finally {
+			this.locked = wasLocked;
+		}
+		return true;
 	}
 
 	private backToTown() {
@@ -317,6 +344,7 @@ export class Game {
 		this.saveNow();
 		this.$("fade").classList.remove("on");
 		this.locked = false;
+		await this.playScenario(this.player.floor);
 	}
 
 	private enterFloor(index: number) {

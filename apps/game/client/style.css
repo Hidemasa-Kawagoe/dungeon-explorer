@@ -82,3 +82,18 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .camp-box .note { font-size: 13px; opacity: .8; }
 .camp-box button.back { min-width: 120px; opacity: .85; }
 .code { font-family: ui-monospace, monospace; font-size: 20px; letter-spacing: .08em; text-align: center; color: #f0c27a; user-select: all; }
+
+/* story windows */
+#scenario { position: fixed; inset: 0; z-index: 8; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 92px; cursor: pointer; }
+#scenario.dim { background: rgba(0,0,0,.72); justify-content: center; padding-bottom: 0; }
+.scn-box { position: relative; width: min(760px, 92vw); min-height: 96px; box-sizing: border-box; padding: 18px 22px 22px; background: rgba(10,9,18,.9); border: 2px solid #c9a24b; border-radius: 8px; font-size: 17px; line-height: 1.7; }
+.scn-text { white-space: pre-wrap; min-height: 1.7em; }
+.scn-name { position: absolute; left: 14px; top: -16px; padding: 2px 14px; background: #2a2236; border: 2px solid #c9a24b; border-radius: 6px; font-size: 14px; font-weight: 700; }
+.scn-face { margin-left: 8px; font-size: 11px; font-weight: 400; opacity: .75; }
+.scn-next { position: absolute; right: 14px; bottom: 6px; font-size: 12px; opacity: .6; animation: scn-blink 1s infinite; }
+.scn-mono { width: min(640px, 86vw); text-align: center; font-size: 19px; font-style: italic; line-height: 2; color: #d9d2f0; }
+.scn-mono .scn-next { display: block; position: static; margin-top: 12px; }
+.scn-choices { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.scn-choices button { text-align: left; padding: 8px 14px; font-size: 16px; color: inherit; background: #1d1a26; border: 1px solid #5b4f7a; border-radius: 6px; cursor: pointer; }
+.scn-choices button:hover { border-color: #c9a24b; }
+@keyframes scn-blink { 50% { opacity: 0; } }

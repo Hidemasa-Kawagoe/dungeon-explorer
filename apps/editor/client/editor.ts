@@ -2,7 +2,7 @@ import {
 	CellType, addFloor, getCell, hitTest, isEdgeEditable, openDirs, paintCell, placeStairs, regenerateFloor, removeFloor,
 	removeStairs, resizeDungeonFloor, sanitizeDungeon, setEdgeChecked, setStart, toggleEdge, validateDungeon, EdgeType,
 	fillRoom, isPassableCell, LIMITS, MONSTERS, EVENT_NAMES, EVENT_TYPES, MAX_TABLE_ENTRIES, MAX_ENCOUNTER_RATE, ENCOUNTER_RATE,
-	clearEvent, setEncounter, setEvent, eventKey, type CellEvent, type Dir, type Dungeon,
+	clearEvent, setEncounter, setEvent, eventKey, validateScenario, runScene, runChoice, memoryEnv, flagUsage, type Pending, type Step, type CellEvent, type Dir, type Dungeon,
 } from "@dungeon/shared";
 import * as api from "./api";
 import { draw, computeView, type Overlay, type View } from "./canvas";
@@ -106,6 +106,7 @@ export class Editor {
 		const seedIn = h("input", { type: "number", min: 0, value: String(Math.floor(Math.random() * 100000)) });
 		const stairsChk = h("input", { type: "checkbox", checked: true });
 		const evForm = h("div", { class: "evform" });
+		const enterBox = h("div", { class: "evform" });
 		const encBox = h("div", { class: "evform" });
 		const msgs = h("div", { class: "msgs" });
 		const checks = h("div", { class: "msgs" });
@@ -123,6 +124,8 @@ export class Editor {
 			evForm,
 			h("h3", {}, "この階の敵出現"),
 			encBox,
+			h("h3", {}, "階に入った時のシナリオ"),
+			enterBox,
 			h("h3", {}, "階の操作"),
 			h("div", { class: "row" }, h("button", { onClick: () => this.addFloor() }, "階を追加"), h("button", { class: "danger", onClick: () => this.deleteFloor() }, "この階を削除")),
 			h("h3", {}, "メッセージ"),
@@ -131,13 +134,20 @@ export class Editor {
 			checks,
 		);
 
+		const mapMain = h("div", { class: "main" }, left, center, right);
+		const modeMap = h("button", { class: "tool tab active", onClick: () => this.setMode("map") }, "マップ");
+		const modeScn = h("button", { class: "tool tab", onClick: () => this.setMode("scenario") }, "シナリオ");
+		const scnMain = this.buildScenarioPane();
+		scnMain.hidden = true;
 		this.root.replaceChildren(
 			h("div", { class: "screen" },
-				h("div", { class: "topbar" }, backBtn, name, status, h("span", { class: "grow" }), undoBtn, redoBtn, saveBtn, pubBtn, unpubBtn),
-				h("div", { class: "main" }, left, center, right),
+				h("div", { class: "topbar" }, backBtn, name, h("span", { class: "modes" }, modeMap, modeScn), status, h("span", { class: "grow" }), undoBtn, redoBtn, saveBtn, pubBtn, unpubBtn),
+				mapMain,
+				scnMain,
 			),
 		);
-		this.els = { evForm, encBox, name, status, undoBtn, redoBtn, saveBtn, pubBtn, unpubBtn, tabs, wIn, hIn, msgs, checks, hint, ...Object.fromEntries([...toolBtns].map(([k, v]) => [`tool-${k}`, v])) };
+		this.els = { mapMain, scnMain, modeMap, modeScn, enterBox, ...this.scn } as typeof this.els;
+		this.els = { ...this.els, evForm, encBox, name, status, undoBtn, redoBtn, saveBtn, pubBtn, unpubBtn, tabs, wIn, hIn, msgs, checks, hint, ...Object.fromEntries([...toolBtns].map(([k, v]) => [`tool-${k}`, v])) };
 
 		on(this.canvas, "mousedown", (e) => this.onDown(e));
 		on(window, "mousemove", (e) => this.onMove(e));
@@ -196,13 +206,15 @@ export class Editor {
 		);
 		this.renderEventForm();
 		this.renderEncounter();
+		this.renderEnter();
+		this.renderScenario();
 		this.schedule();
 	}
 
 	// ---- event palette ------------------------------------------------------
 	private evType: CellEvent["type"] = "message";
 	private evVals = {
-		text: "", amount: 3, floor: 1, x: 0, y: 0,
+		text: "", amount: 3, floor: 1, x: 0, y: 0, scene: "",
 		boss: [{ monsterId: "orc", count: 2 }] as { monsterId: string; count: number }[],
 	};
 
@@ -215,6 +227,7 @@ export class Editor {
 			case "teleport": return { type: "teleport", to };
 			case "pit": return { type: "pit", to, amount: v.amount };
 			case "spinner": return { type: "spinner" };
+			case "scenario": return { type: "scenario", scene: v.scene || this.sceneIds()[0] || "" };
 			case "boss": return { type: "boss", monsters: v.boss.map((m) => ({ ...m })), ...(v.text ? { text: v.text } : {}) };
 		}
 	}
@@ -232,6 +245,14 @@ export class Editor {
 		const text = h("input", { type: "text", maxLength: 120, value: v.text, placeholder: this.evType === "boss" ? "戦闘前の一言(任意)" : "表示するメッセージ", onInput: (e: Event) => { v.text = (e.target as HTMLInputElement).value; } });
 		const rows: HTMLElement[] = [type];
 		if (this.evType === "message" || this.evType === "boss") rows.push(text);
+		if (this.evType === "scenario") {
+			const ids = this.sceneIds();
+			if (ids.length === 0) rows.push(h("div", { class: "warnmsg" }, "先に「シナリオ」画面でシーンを作ってください。"));
+			else {
+				if (!ids.includes(v.scene)) v.scene = ids[0]!;
+				rows.push(h("select", { onChange: (e: Event) => { v.scene = (e.target as HTMLSelectElement).value; } }, ...ids.map((id) => h("option", { value: id, selected: id === v.scene }, id))));
+			}
+		}
 		if (this.evType === "damage" || this.evType === "pit") rows.push(num("amount", this.evType === "pit" ? 0 : 1, 30, "ダメージ(全員)"));
 		if (this.evType === "teleport" || this.evType === "pit") {
 			rows.push(num("floor", 1, this.d.floors.length, "行き先の階"), num("x", 0, 63, "X"), num("y", 0, 63, "Y"));
@@ -493,10 +514,210 @@ export class Editor {
 		this.msg("生成しました。壁・宝箱・階段は手で修正できます");
 	}
 
+	// ---- scenario (story) mode ----------------------------------------------
+	private mode: "map" | "scenario" = "map";
+	private scn: Record<string, HTMLElement> = {};
+	private pv: { sceneId: string; log: HTMLElement[]; pending: Pending | null; env: ReturnType<typeof memoryEnv> } | null = null;
+
+	private setMode(m: "map" | "scenario") {
+		this.mode = m;
+		this.els.mapMain!.hidden = m !== "map";
+		this.els.scnMain!.hidden = m !== "scenario";
+		this.els.modeMap!.classList.toggle("active", m === "map");
+		this.els.modeScn!.classList.toggle("active", m === "scenario");
+		this.refresh();
+	}
+
+	private buildScenarioPane(): HTMLElement {
+		const ta = h("textarea", {
+			class: "scn-editor", spellcheck: false, placeholder: "@scene intro\nmsg ようこそ。\n@end",
+			onInput: (e: Event) => {
+				this.d.scenario = (e.target as HTMLTextAreaElement).value;
+				if (this.d.scenario === "") delete this.d.scenario;
+				this.dirty = true;
+				this.refresh();
+			},
+		});
+		const scenes = h("div", { class: "scn-list" });
+		const flags = h("div", { class: "scn-flags" });
+		const report = h("div", { class: "msgs" });
+		const stats = h("div", { class: "hint" });
+		const initFlags = h("input", { type: "text", placeholder: "met_old_man=1 visits=2", class: "wide" });
+		const sceneSel = h("select", {});
+		const pvBox = h("div", { class: "scn-preview" });
+		const fileIn = h("input", { type: "file", accept: ".scn,.txt,text/plain", hidden: true, onChange: (e: Event) => void this.importScenario(e.target as HTMLInputElement) });
+		const left = h("div", { class: "side scn-side" }, h("h3", {}, "シーン"), scenes, h("h3", {}, "フラグ"), flags);
+		const center = h("div", { class: "center scn-center" },
+			h("div", { class: "row scn-bar" },
+				h("button", { onClick: () => fileIn.click() }, "ファイルから取り込む"),
+				h("button", { onClick: () => this.exportScenario() }, "ダウンロード"),
+				fileIn,
+				stats),
+			ta);
+		const right = h("div", { class: "side right scn-side" },
+			h("h3", {}, "検証"), report,
+			h("h3", {}, "プレビュー"),
+			h("div", { class: "hint" }, "選んだシーンを仮のフラグで再生します(実際のデータは変わりません)。"),
+			h("div", { class: "row" }, sceneSel),
+			h("label", { class: "row" }, "初期フラグ", initFlags),
+			h("div", { class: "row" }, h("button", { onClick: () => this.previewStart() }, "再生"), h("button", { onClick: () => { this.pv = null; this.renderPreview(); } }, "リセット")),
+			pvBox,
+			h("h3", {}, "書式"),
+			h("div", { class: "hint scn-help" }, "msg 本文 / say 話者|表情: 本文 / mono 本文\nset・clear フラグ / add・sub・let フラグ 数\nif flag.x & !flag.y … else … end\nchoice 質問 と | 文言 -> シーンID(end で終了)\ngoto シーンID / wait 秒\n@scene ID … @end、@once、@when 条件\n# コメント、\\n で改行"),
+		);
+		this.scn = { ta, scenes, flags, report, stats, initFlags, sceneSel, pvBox };
+		return h("div", { class: "main scn" }, left, center, right);
+	}
+
+	private jumpToLine(line: number) {
+		const ta = this.scn.ta as HTMLTextAreaElement;
+		const lines = ta.value.split("\n");
+		const start = lines.slice(0, Math.max(0, line - 1)).reduce((n, l) => n + l.length + 1, 0);
+		ta.focus();
+		ta.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+		const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+		ta.scrollTop = Math.max(0, (line - 4) * lh);
+	}
+
+	private referencedScenes(): string[] {
+		const out: string[] = [];
+		for (const f of this.d.floors) {
+			if (f.onEnter) out.push(f.onEnter);
+			for (const ev of Object.values(f.events ?? {})) if (ev.type === "scenario") out.push(ev.scene);
+		}
+		return out;
+	}
+
+	private sceneIds(): string[] {
+		return this.d.scenario ? validateScenario(this.d.scenario).sceneIds : [];
+	}
+
+	/** Update everything in the scenario pane except the textarea itself (so typing keeps focus). */
+	private renderScenario() {
+		const text = this.d.scenario ?? "";
+		const ta = this.scn.ta as HTMLTextAreaElement;
+		if (ta.value !== text) ta.value = text; // undo/redo/import
+		const rep = validateScenario(text, this.referencedScenes());
+		const sc = rep.scenario;
+		this.scn.stats!.textContent = `${rep.sceneIds.length} シーン ・ ${text.length} 文字`;
+
+		this.scn.scenes!.replaceChildren(
+			...(rep.sceneIds.length === 0 ? [h("div", { class: "hint" }, "@scene で始めてください")] : []),
+			...Object.values(sc.scenes).map((s) =>
+				h("button", { class: "tool", title: `${s.line}行目へ`, onClick: () => this.jumpToLine(s.line) },
+					h("span", {}, s.id), h("kbd", {}, [s.once ? "1回" : "", s.when ? "条件" : ""].filter(Boolean).join(" ")))),
+		);
+		const usage = flagUsage(sc);
+		this.scn.flags!.replaceChildren(
+			...(Object.keys(usage).length === 0 ? [h("div", { class: "hint" }, "フラグはまだありません")] : []),
+			...Object.entries(usage).map(([n, u]) =>
+				h("div", { class: "flag-row" }, h("b", {}, n),
+					h("span", { class: "hint" }, `設定: ${u.sets.join(", ") || "なし"} / 参照: ${u.reads.join(", ") || "なし"}`))),
+		);
+		const clickable = (m: string, cls: string) => {
+			const k = /^(\d+)行目/.exec(m);
+			return h("div", { class: `${cls}${k ? " jump" : ""}`, onClick: k ? () => this.jumpToLine(Number(k[1])) : undefined }, m);
+		};
+		const refErrs = this.d.floors.flatMap((f) => [
+			...(f.onEnter && !rep.sceneIds.includes(f.onEnter) ? [`${f.index + 1}F の「階に入った時」: シーン "${f.onEnter}" がありません`] : []),
+			...Object.entries(f.events ?? {}).flatMap(([k, ev]) => (ev.type === "scenario" && !rep.sceneIds.includes(ev.scene) ? [`${f.index + 1}F (${k}) のイベント: シーン "${ev.scene}" がありません`] : [])),
+		]);
+		const errs = [...rep.errors, ...refErrs];
+		this.scn.report!.replaceChildren(
+			...(errs.length + rep.warnings.length === 0 ? [h("div", { class: "okmsg" }, text ? "問題ありません" : "シナリオは空です")] : []),
+			...errs.slice(0, 30).map((m) => clickable(m, "err")),
+			...rep.warnings.slice(0, 20).map((m) => clickable(m, "warnmsg")),
+		);
+		const sel = this.scn.sceneSel as HTMLSelectElement;
+		const cur = sel.value;
+		sel.replaceChildren(...rep.sceneIds.map((id) => h("option", { value: id, selected: id === cur }, id)));
+	}
+
+	private previewStart() {
+		const sceneId = (this.scn.sceneSel as HTMLSelectElement).value;
+		const rep = validateScenario(this.d.scenario ?? "");
+		if (!sceneId || !rep.scenario.scenes[sceneId]) return;
+		const init: Record<string, number> = {};
+		for (const part of (this.scn.initFlags as HTMLInputElement).value.split(/[\s,]+/).filter(Boolean)) {
+			const [k, v] = part.split("=");
+			if (k && /^[a-z][a-z0-9_]*$/.test(k)) init[k] = v === undefined ? 1 : Number(v) || 0;
+		}
+		const env = memoryEnv(init);
+		this.pv = { sceneId, log: [], pending: null, env };
+		this.previewAppend(runScene(rep.scenario, sceneId, env));
+	}
+
+	private previewAppend(r: { steps: Step[]; pending: Pending | null; truncated: boolean }) {
+		const pv = this.pv!;
+		for (const s of r.steps) {
+			if (s.t === "wait") pv.log.push(h("div", { class: "pv-wait" }, `… ${s.sec}秒`));
+			else if (s.t === "say") pv.log.push(h("div", { class: "pv-say" }, h("b", {}, s.who + (s.face ? ` (${s.face})` : "")), s.text));
+			else pv.log.push(h("div", { class: s.t === "mono" ? "pv-mono" : "pv-msg" }, s.text));
+		}
+		if (r.truncated) pv.log.push(h("div", { class: "err" }, "実行が長すぎるため打ち切られました"));
+		pv.pending = r.pending;
+		this.renderPreview();
+	}
+
+	private renderPreview() {
+		const box = this.scn.pvBox!;
+		const pv = this.pv;
+		if (!pv) return box.replaceChildren();
+		const kids: HTMLElement[] = [...pv.log];
+		if (pv.pending) {
+			kids.push(h("div", { class: "pv-msg" }, pv.pending.prompt));
+			pv.pending.options.forEach((o, i) => kids.push(h("button", { onClick: () => {
+				const rep = validateScenario(this.d.scenario ?? "");
+				const r = runChoice(rep.scenario, pv.pending!, i, pv.env);
+				pv.log.push(h("div", { class: "pv-pick" }, `▶ ${o.label}`));
+				this.previewAppend(r ?? { steps: [], pending: null, truncated: false });
+			} }, `${i + 1}. ${o.label}`)));
+		} else kids.push(h("div", { class: "hint" }, "— 終わり —"));
+		kids.push(h("div", { class: "hint" }, `フラグ: ${JSON.stringify(pv.env.flags)}`));
+		box.replaceChildren(...kids);
+	}
+
+	private async importScenario(input: HTMLInputElement) {
+		const file = input.files?.[0];
+		input.value = "";
+		if (!file) return;
+		if (file.size > 70 * 1024) return this.msg("ファイルが大きすぎます(最大 64KB)", "err");
+		const text = (await file.text()).replace(/^\uFEFF/, "");
+		const rep = validateScenario(text, this.referencedScenes());
+		const summary = `${file.name}: ${rep.sceneIds.length} シーン、エラー ${rep.errors.length} 件、警告 ${rep.warnings.length} 件`;
+		const warn = rep.errors.length ? "\n\nエラーがあるうちは保存できません。取り込んでから修正しますか?" : "";
+		if (!confirm(`${summary}\n現在のシナリオをこの内容で置き換えます。(元に戻せます)${warn}`)) return;
+		this.edit(() => { this.d.scenario = text === "" ? undefined : text; if (!text) delete this.d.scenario; });
+		this.msg(`取り込みました(${summary})`, rep.errors.length ? "warnmsg" : "okmsg");
+	}
+
+	private exportScenario() {
+		const text = this.d.scenario ?? "";
+		const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })), download: `${this.d.name || "scenario"}.scn` });
+		document.body.append(a);
+		a.click();
+		a.remove();
+		setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+	}
+
+	private renderEnter() {
+		const f = this.d.floors[this.fi]!;
+		const ids = this.sceneIds();
+		const sel = h("select", { onChange: (e: Event) => {
+			const v = (e.target as HTMLSelectElement).value;
+			this.edit(() => { if (v) this.d.floors[this.fi]!.onEnter = v; else delete this.d.floors[this.fi]!.onEnter; });
+		} },
+			h("option", { value: "" }, "なし"),
+			...[...new Set([...(f.onEnter && !ids.includes(f.onEnter) ? [f.onEnter] : []), ...ids])].map((id) => h("option", { value: id, selected: id === f.onEnter }, id)));
+		this.els.enterBox!.replaceChildren(sel, h("div", { class: "hint" }, ids.length ? "この階に着いた時(階段・開始・転送)に再生します。毎回流したくない場合は @once を付けます。" : "「シナリオ」画面でシーンを作ると選べます。"));
+	}
+
 	// ---- keyboard -----------------------------------------------------------
 	private onKey(e: KeyboardEvent) {
 		const el = e.target as HTMLElement;
-		if (el.tagName === "INPUT") return;
+		if (el.tagName === "TEXTAREA" && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void this.save(); return; }
+		if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return;
+		if (this.mode !== "map") return;
 		const mod = e.ctrlKey || e.metaKey;
 		if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? this.doRedo() : this.doUndo(); }
 		else if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); this.doRedo(); }

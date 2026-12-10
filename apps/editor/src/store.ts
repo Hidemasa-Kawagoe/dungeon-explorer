@@ -2,6 +2,7 @@ import type { Dungeon, DungeonManifest, DraftIndexEntry, Floor } from "@dungeon/
 
 export const manifestKey = (id: string) => `dungeons/${id}/manifest.json`;
 export const floorKey = (id: string, rev: number, n: number) => `dungeons/${id}/r${rev}/floor-${n}.json`;
+export const scenarioKey = (id: string, rev: number) => `dungeons/${id}/r${rev}/scenario.scn`;
 export const INDEX_KEY = "index.json"; // draft bucket only
 export const PUBLISHED_INDEX_KEY = "dungeon:index"; // KV, read by the game
 
@@ -17,6 +18,7 @@ export function toManifest(d: Dungeon, extra: Partial<DungeonManifest> = {}): Du
 	return {
 		id: d.id, name: d.name, revision: d.revision, startPoint: d.startPoint, updatedAt: d.updatedAt,
 		floors: d.floors.map((f) => ({ index: f.index, width: f.width, height: f.height })),
+		...(d.scenario ? { hasScenario: true } : {}),
 		...extra,
 	};
 }
@@ -26,7 +28,11 @@ export async function loadDungeon(bucket: R2Bucket, id: string): Promise<Dungeon
 	if (!m) return null;
 	const floors = await Promise.all(m.floors.map((f) => readJsonObject<Floor>(bucket, floorKey(id, m.revision, f.index))));
 	if (floors.some((f) => !f)) return null;
-	return { id: m.id, name: m.name, revision: m.revision, startPoint: m.startPoint, updatedAt: m.updatedAt, floors: floors as Floor[] };
+	const scn = m.hasScenario ? await bucket.get(scenarioKey(id, m.revision)) : null;
+	return {
+		id: m.id, name: m.name, revision: m.revision, startPoint: m.startPoint, updatedAt: m.updatedAt, floors: floors as Floor[],
+		...(scn ? { scenario: await scn.text() } : {}),
+	};
 }
 
 /** Delete every object under dungeons/{id}/ whose revision directory is not in `keep`. */
@@ -50,3 +56,6 @@ export async function deleteRevisionsExcept(bucket: R2Bucket, id: string, keep: 
 export async function readDraftIndex(bucket: R2Bucket): Promise<DraftIndexEntry[]> {
 	return (await readJsonObject<DraftIndexEntry[]>(bucket, INDEX_KEY)) ?? [];
 }
+
+export const putScenario = (bucket: R2Bucket, id: string, rev: number, text: string) =>
+	bucket.put(scenarioKey(id, rev), text, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });

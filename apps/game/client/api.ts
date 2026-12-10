@@ -1,4 +1,4 @@
-import type {
+import type { Step,
 	CellEvent, Combat, CombatEvent, Destination, DungeonIndexEntry, DungeonManifest, Floor, Outcome as CombatOutcome, PlayerSave, Roster,
 } from "@dungeon/shared";
 
@@ -89,3 +89,18 @@ export const stepOnEvent = (dungeonId: string, floor: number, x: number, y: numb
 export const issueRecoveryCode = () => send<{ code: string }>("/recovery/issue", "POST", {});
 export const redeemRecoveryCode = (code: string) => send<object>("/recovery/redeem", "POST", { code });
 export type { CellEvent };
+
+// ---- scenario ----------------------------------------------------------------------
+
+export interface ScenarioOutput {
+	started: boolean;
+	steps: Step[];
+	choice: { prompt: string; options: string[] } | null;
+	truncated: boolean;
+}
+
+/** Play the scene of the cell event at (x,y), or the floor's onEnter scene when x/y are omitted. */
+export const startScenario = (dungeonId: string, floor: number, x?: number, y?: number) =>
+	send<{ scenario: ScenarioOutput }>("/scenario/start", "POST", { dungeonId, floor, ...(x === undefined ? {} : { x, y }) });
+export const chooseScenario = (dungeonId: string, index: number) =>
+	send<{ scenario: ScenarioOutput }>("/scenario/choose", "POST", { dungeonId, index });

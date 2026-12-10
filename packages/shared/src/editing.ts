@@ -220,6 +220,7 @@ export function regenerateFloor(d: Dungeon, idx: number, seed: number, withStair
 	for (const l of [...old.links]) removeStairs(d, idx, l.from.x, l.from.y);
 	const g = generateFloor({ index: idx, width: old.width, height: old.height, seed });
 	if (old.encounter) g.floor.encounter = old.encounter; // keep the floor's fight settings
+	if (old.onEnter) g.floor.onEnter = old.onEnter;
 	d.floors[idx] = g.floor;
 	if (withStairs) {
 		const last = d.floors.length - 1;

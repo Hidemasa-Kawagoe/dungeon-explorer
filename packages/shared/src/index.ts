@@ -15,3 +15,4 @@ export * from "./items";
 export * from "./services";
 export * from "./spells";
 export * from "./events";
+export * from "./scenario";

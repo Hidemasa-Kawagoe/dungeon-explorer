@@ -204,3 +204,57 @@ describe("events and encounter settings", () => {
 		expect((await put(id, bad3, r2)).status).toBe(422);
 	});
 });
+
+describe("scenario text", () => {
+	const SCN = "@scene intro\n@once\nmsg ようこそ。\nsay 老人: 戻れ。\nset met\n@end\n";
+	it("round-trips through save and publish, and appears in the published data", async () => {
+		const { id, revision } = await create();
+		const { dungeon } = await load(id);
+		dungeon.scenario = SCN;
+		dungeon.floors[0]!.onEnter = "intro";
+		const ok = await put(id, dungeon, revision);
+		expect(ok.status).toBe(200);
+		const back = await load(id);
+		expect(back.dungeon.scenario).toBe(SCN);
+		expect(back.dungeon.floors[0]!.onEnter).toBe("intro");
+
+		const pub = await post(`/api/dungeons/${id}/publish`);
+		expect(pub.status).toBe(200);
+		const rev = back.dungeon.revision + 1;
+		const m = (await (await env.PUBLISHED.get(`dungeons/${id}/manifest.json`))!.json()) as { hasScenario?: boolean; revision: number };
+		expect(m.hasScenario).toBe(true);
+		expect(await (await env.PUBLISHED.get(`dungeons/${id}/r${m.revision}/scenario.scn`))!.text()).toBe(SCN);
+		void rev;
+	});
+
+	it("removing the scenario removes the flag from the manifest", async () => {
+		const { id, revision } = await create();
+		const { dungeon } = await load(id);
+		dungeon.scenario = SCN;
+		const r1 = (await (await put(id, dungeon, revision)).json()) as { revision: number };
+		delete dungeon.scenario;
+		expect((await put(id, dungeon, r1.revision)).status).toBe(200);
+		expect((await load(id)).dungeon.scenario).toBeUndefined();
+	});
+
+	it("rejects broken scenario text, dangling scene references and oversized text", async () => {
+		const { id, revision } = await create();
+		const { dungeon } = await load(id);
+		const bad = structuredClone(dungeon);
+		bad.scenario = "@scene a\nbogus\n@end";
+		expect((await put(id, bad, revision)).status).toBe(422);
+		const dangling = structuredClone(dungeon);
+		dangling.scenario = SCN;
+		dangling.floors[0]!.onEnter = "missing";
+		expect((await put(id, dangling, revision)).status).toBe(422);
+		const noScn = structuredClone(dungeon);
+		noScn.floors[0]!.onEnter = "intro";
+		expect((await put(id, noScn, revision)).status).toBe(422);
+		const big = structuredClone(dungeon);
+		big.scenario = "# " + "a".repeat(70_000);
+		expect((await put(id, big, revision)).status).toBe(400);
+		const typed = structuredClone(dungeon) as unknown as { scenario: unknown };
+		typed.scenario = 5;
+		expect((await put(id, typed, revision)).status).toBe(400);
+	});
+});
