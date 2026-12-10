@@ -23,6 +23,9 @@
 	"r2_buckets": [
 		// Published maps written by dungeon-editor; this Worker only reads them.
 		{ "binding": "PUBLISHED", "bucket_name": "dungeon-published" }
-	]
+	],
+	// One instance per player (roster, party). Created lazily by name = anonymous player id.
+	"durable_objects": { "bindings": [{ "name": "PLAYER", "class_name": "PlayerDO" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["PlayerDO"] }]
 	// TODO(deploy): add routes/custom domain (play.example.com) once the domain is decided.
 }

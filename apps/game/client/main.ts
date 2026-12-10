@@ -1,5 +1,7 @@
+import { formation, type Roster } from "@dungeon/shared";
 import * as api from "./api";
 import { Game } from "./game";
+import { Town } from "./town";
 
 const menu = document.getElementById("menu")!;
 const body = document.getElementById("menu-body")!;
@@ -12,14 +14,16 @@ function note(text: string) {
 	body.append(p);
 }
 
-async function launch(id: string) {
+async function launch(id: string, roster: Roster) {
 	note("ダンジョンを読み込み中…");
 	try {
 		const manifest = await api.getManifest(id);
+		const { front, back } = formation(roster);
 		const game = new Game(
 			manifest,
 			document.getElementById("view") as HTMLCanvasElement,
 			document.getElementById("map") as HTMLCanvasElement,
+			[...front, ...back],
 		);
 		await game.start();
 		menu.classList.add("gone");
@@ -31,21 +35,14 @@ async function launch(id: string) {
 
 async function main() {
 	try {
-		const list = await api.listDungeons();
-		if (list.length === 0) {
-			note("公開されているダンジョンがありません。(ローカル開発では `npm run seed -w @dungeon/game` で サンプルを登録できます)");
-			return;
-		}
-		body.innerHTML = "";
-		for (const d of list) {
-			const b = document.createElement("button");
-			b.textContent = `${d.name}(${d.floors}階)`;
-			b.addEventListener("click", () => void launch(d.id));
-			body.append(b);
-		}
+		const [roster, list] = await Promise.all([api.getRoster(), api.listDungeons()]);
+		const dungeons = list.map((d) => ({ id: d.id, label: `${d.name}(${d.floors}階)` }));
+		// The Town object owns the latest roster; read it back when entering a dungeon.
+		const town: Town = new Town(body, roster, dungeons, (id) => void launch(id, town.currentRoster()));
+		town.show();
 	} catch (e) {
 		console.error(e);
-		note("ダンジョン一覧を取得できませんでした。");
+		note("読み込みに失敗しました。ページを再読み込みしてください。");
 	}
 }
 

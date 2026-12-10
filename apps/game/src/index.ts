@@ -1,4 +1,5 @@
 import { getFloor, getManifest, listDungeons } from "./api/dungeons";
+import { handlePlayer } from "./api/player";
 import { getSave, putSave } from "./api/save";
 import { error } from "./http";
 import { identify, withIdentity } from "./player";
@@ -22,8 +23,15 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 		return error(405, "method not allowed");
 	}
 
+	if (resource === "player") {
+		const who = identify(request);
+		return withIdentity(await handlePlayer(request, env, who, parts.slice(1)), who);
+	}
+
 	return error(404, "not found");
 }
+
+export { PlayerDO } from "./do/PlayerDO";
 
 export default {
 	async fetch(request, env): Promise<Response> {

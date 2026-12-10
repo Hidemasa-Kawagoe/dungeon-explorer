@@ -14,3 +14,34 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 #menu button { min-width: 260px; padding: 12px 18px; font-size: 16px; color: inherit; background: #1d1a26; border: 1px solid #5b4f7a; border-radius: 6px; cursor: pointer; }
 #menu button:hover { background: #2a2540; }
 #menu .note { opacity: .7; font-size: 13px; max-width: 420px; text-align: center; line-height: 1.6; }
+
+/* ---- town ---- */
+#menu-body { box-sizing: border-box; width: min(560px, 94vw); display: flex; flex-direction: column; gap: 10px; align-items: center; max-width: min(560px, 94vw); max-height: 78vh; overflow-y: auto; padding: 4px; }
+#menu-body h2 { margin: 0; font-size: 22px; }
+#menu-body h3 { margin: 8px 0 0; font-size: 14px; opacity: .8; align-self: flex-start; }
+#menu-body > * { flex-shrink: 0; }
+#menu button:disabled { opacity: .4; cursor: default; }
+#menu button.primary { border-color: #c9a24b; }
+#menu button.on { background: #3a3160; border-color: #c9a24b; }
+#menu button.back { min-width: 120px; opacity: .85; }
+#menu .msg { color: #f0c27a; font-size: 13px; text-align: center; }
+.party-line { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.row-line { display: flex; gap: 6px; align-items: center; }
+.chip, .tag { padding: 1px 8px; border: 1px solid #5b4f7a; border-radius: 10px; font-size: 12px; margin-left: 6px; }
+.tag.dim { opacity: .7; }
+.char { box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; background: #151320; border: 1px solid #2f2943; border-radius: 6px; font-size: 14px; }
+.char-ops { display: flex; gap: 6px; }
+.char-ops button, .stat button, .classes button { min-width: 0 !important; padding: 4px 10px !important; font-size: 13px !important; }
+.field { display: flex; gap: 10px; align-items: center; justify-content: space-between; width: 260px; font-size: 14px; }
+.field input, .field select { width: 150px; padding: 6px; color: inherit; background: #1d1a26; border: 1px solid #5b4f7a; border-radius: 4px; font-size: 14px; }
+.stats { display: grid; grid-template-columns: repeat(2, auto); gap: 6px 18px; }
+.stat { display: flex; align-items: center; gap: 8px; }
+.stat-name { width: 36px; font-size: 14px; }
+.stat-val { width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.classes { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+.bonus { font-weight: 700; color: #f0c27a; }
+
+/* ---- party bar in the dungeon ---- */
+#party { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; padding: 8px; background: linear-gradient(transparent, rgba(0,0,0,.75)); pointer-events: none; justify-content: center; flex-wrap: wrap; }
+#party .pm { min-width: 110px; padding: 4px 8px; background: rgba(20,18,32,.85); border: 1px solid #5b4f7a; border-radius: 6px; font-size: 12px; }
+#party .pm b { display: block; font-size: 13px; }

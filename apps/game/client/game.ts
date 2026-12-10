@@ -1,7 +1,7 @@
 import {
 	hasAnyVisited, markVisited, moveForward, packVisited, reconcileSave, resolveArrival,
 	takeStairs, turnAround, turnLeft, turnRight,
-	type DungeonManifest, type Floor, type PlayerState,
+	type Character, type DungeonManifest, type Floor, type PlayerState,
 } from "@dungeon/shared";
 import * as api from "./api";
 import { drawMap } from "./mapview";
@@ -43,7 +43,12 @@ export class Game {
 	private renderer: FloorRenderer;
 	private $ = (id: string) => document.getElementById(id)!;
 
-	constructor(private manifest: DungeonManifest, private view: HTMLCanvasElement, private mapCanvas: HTMLCanvasElement) {
+	constructor(
+		private manifest: DungeonManifest,
+		private view: HTMLCanvasElement,
+		private mapCanvas: HTMLCanvasElement,
+		private party: Character[] = [],
+	) {
 		this.renderer = new FloorRenderer(view);
 	}
 
@@ -68,6 +73,7 @@ export class Game {
 		window.addEventListener("pagehide", () => this.flushSave(true));
 		document.addEventListener("visibilitychange", () => document.hidden && this.flushSave(true));
 		this.$("hud").hidden = false;
+		this.drawParty();
 		requestAnimationFrame((t) => this.frame(t));
 	}
 
@@ -186,6 +192,21 @@ export class Game {
 		this.$("floor-label").textContent = `${index + 1}F`;
 	}
 
+	private drawParty() {
+		const bar = this.$("party");
+		bar.replaceChildren(
+			...this.party.map((c) => {
+				const el = document.createElement("div");
+				el.className = "pm";
+				const name = document.createElement("b");
+				name.textContent = c.name;
+				el.append(name, `Lv${c.level} HP ${c.hp}/${c.maxHp}`);
+				return el;
+			}),
+		);
+		bar.hidden = this.party.length === 0;
+	}
+
 	// ---- map screen --------------------------------------------------------
 	private toggleMap() {
 		if (this.mode === "explore") {
@@ -194,12 +215,14 @@ export class Game {
 			this.view.hidden = true;
 			this.mapCanvas.hidden = false;
 			this.$("hud").hidden = true;
+			this.$("party").hidden = true;
 			this.drawMapView();
 		} else {
 			this.mode = "explore";
 			this.mapCanvas.hidden = true;
 			this.view.hidden = false;
 			this.$("hud").hidden = false;
+			this.$("party").hidden = this.party.length === 0;
 			this.queued = null;
 		}
 	}

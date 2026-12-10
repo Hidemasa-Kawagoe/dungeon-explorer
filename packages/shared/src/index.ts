@@ -9,3 +9,4 @@ export * from "./stairs";
 export * from "./validate";
 export * from "./save";
 export * from "./editing";
+export * from "./rpg";

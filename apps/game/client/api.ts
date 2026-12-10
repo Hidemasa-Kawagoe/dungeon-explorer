@@ -1,4 +1,4 @@
-import type { DungeonIndexEntry, DungeonManifest, Floor, PlayerSave } from "@dungeon/shared";
+import type { DungeonIndexEntry, DungeonManifest, Floor, PlayerSave, Roster } from "@dungeon/shared";
 
 async function get<T>(url: string): Promise<T> {
 	const res = await fetch(url);
@@ -27,3 +27,31 @@ export async function putSave(id: string, body: SaveBody, keepalive = false): Pr
 		return false; // offline etc.: the next save will retry with the full state
 	}
 }
+
+// ---- roster / party ---------------------------------------------------------
+
+export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+
+async function send<T>(path: string, method: string, body?: unknown): Promise<Outcome<T>> {
+	try {
+		const res = await fetch(`/api/player${path}`, {
+			method,
+			headers: body === undefined ? undefined : { "content-type": "application/json" },
+			body: body === undefined ? undefined : JSON.stringify(body),
+		});
+		const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+		if (!res.ok) return { ok: false, error: typeof data.error === "string" ? data.error : `エラー (${res.status})` };
+		return { ok: true, ...data } as Outcome<T>;
+	} catch {
+		return { ok: false, error: "通信に失敗しました" };
+	}
+}
+
+export async function getRoster(): Promise<Roster> {
+	return (await get<{ roster: Roster }>("/api/player")).roster;
+}
+export const rollBonus = () => send<{ bonus: number }>("/roll", "POST");
+export const createCharacter = (body: unknown) => send<{ roster: Roster }>("/characters", "POST", body);
+export const deleteCharacter = (id: string) => send<{ roster: Roster }>(`/characters/${id}`, "DELETE");
+export const renameCharacter = (id: string, name: string) => send<{ roster: Roster }>(`/characters/${id}`, "PATCH", { name });
+export const setParty = (ids: string[]) => send<{ roster: Roster }>("/party", "PUT", { ids });
