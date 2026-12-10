@@ -24,6 +24,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
  * /api/player/temple                POST   {characterId} revive (server rolls the dice)
  * /api/player/shop/buy              POST   {characterId, itemId}
  * /api/player/shop/sell             POST   {characterId, index}
+ * /api/player/cast                  POST   {casterId, spellId, targetId} heal/revive outside battle
  * /api/player/equip                 POST   {characterId, index} toggle equip
  * /api/player/step                  POST   {dungeonId, floor} one step taken; may start a fight
  * /api/player/combat/round          POST   {run?, actions?} resolve one round
@@ -41,12 +42,13 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 
 	if (a === "roll" && !id && method === "POST") return json(await stub(env, who).rollBonus(), noStore);
 
-	if ((a === "inn" || a === "temple" || a === "equip") && !id && method === "POST") {
+	if ((a === "inn" || a === "temple" || a === "equip" || a === "cast") && !id && method === "POST") {
 		const body = await readJson(request, MAX_BODY);
 		if (body instanceof Response) return body;
 		if (!isObj(body)) return error(400, "body must be an object");
 		const p = stub(env, who);
 		if (a === "inn") return fromResult(await p.stayAtInn(body.characterId, body.room));
+		if (a === "cast") return fromResult(await p.cast(body.casterId, body.spellId, body.targetId));
 		if (a === "temple") return fromResult(await p.revive(body.characterId));
 		return fromResult(await p.toggleEquip(body.characterId, body.index));
 	}

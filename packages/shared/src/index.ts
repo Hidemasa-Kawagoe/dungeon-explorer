@@ -13,3 +13,4 @@ export * from "./rpg";
 export * from "./combat";
 export * from "./items";
 export * from "./services";
+export * from "./spells";

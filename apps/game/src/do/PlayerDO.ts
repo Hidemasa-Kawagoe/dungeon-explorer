@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-	ENCOUNTER_RATE, ID_PATTERN, addCharacter, buyItem, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
+	ENCOUNTER_RATE, ID_PATTERN, addCharacter, buyItem, castField, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
 	isAlive, normalizeRoster, parseRoundInput, renameCharacter, resolveRound, reviveAtTemple, rollBonus, rollEncounterStep,
 	sellItem, setParty, stayAtInn, toggleEquip,
 	type Character, type Combat, type CombatEvent, type CreateInput, type Outcome, type Roster,
@@ -107,6 +107,16 @@ export class PlayerDO extends DurableObject<Env> {
 	}
 	toggleEquip(characterId: unknown, index: unknown) {
 		return this.service((r) => toggleEquip(r, characterId, index));
+	}
+
+	/** Cast a heal/revive spell from the party menu (the dice are rolled here). */
+	cast(casterId: unknown, spellId: unknown, targetId: unknown): Result<{ roster: Roster; message: string }> {
+		if (this.loadCombat()) return { ok: false, error: BUSY };
+		const roster = this.load();
+		const res = castField(roster, casterId, spellId, targetId, createRng(randomSeed()));
+		if (!res.ok) return res;
+		this.save(roster);
+		return { ok: true, roster, message: res.message };
 	}
 
 	/** Temple revival: the dice are rolled here, on the server. */

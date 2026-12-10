@@ -12,6 +12,7 @@ import {
 import { createRng } from "./rng";
 import { armorBonus, equippedWeapon, itemDef } from "./items";
 import { giveDrop } from "./services";
+import { growSlots, spellDef, spellProblem } from "./spells";
 
 export interface Dice {
 	n: number;
@@ -79,6 +80,8 @@ export const encounterTable = (floor: number) => TABLES[clamp(0, TABLES.length -
 export interface MonsterInst {
 	hp: number;
 	maxHp: number;
+	/** Rounds of sleep left; a sleeper skips its turn and wakes when hurt. */
+	asleep?: number;
 }
 export interface MonsterGroup {
 	monsterId: string;
@@ -89,6 +92,8 @@ export interface Combat {
 	floor: number;
 	round: number;
 	groups: MonsterGroup[];
+	/** Armor class reduction granted to the whole party by blessings, for this fight. */
+	acBonus?: number;
 	/** Who gets no actions in round 1. */
 	surprise: "party" | "monsters" | null;
 	/** Seed for the next round; advanced after every round so a reload cannot reroll it. */
@@ -137,7 +142,10 @@ export function generateEncounter(dungeonId: string, floor: number, rng: () => n
 
 // ---- combat -------------------------------------------------------------------
 
-export type Command = { type: "fight"; group: number } | { type: "parry" };
+export type Command =
+	| { type: "fight"; group: number }
+	| { type: "parry" }
+	| { type: "spell"; spellId: string; group?: number; ally?: string };
 export interface RoundInput {
 	run: boolean;
 	/** Character id -> command. Missing living members default to attacking the first group. */
@@ -157,7 +165,12 @@ export function parseRoundInput(raw: unknown): RoundInput | string {
 			if (cmd.type === "parry") actions[id] = { type: "parry" };
 			else if (cmd.type === "fight" && Number.isInteger(cmd.group) && (cmd.group as number) >= 0 && (cmd.group as number) < MAX_GROUPS)
 				actions[id] = { type: "fight", group: cmd.group as number };
-			else return "入力が不正です";
+			else if (cmd.type === "spell" && typeof cmd.spellId === "string" && cmd.spellId.length <= 32) {
+				const group = cmd.group;
+				if (group !== undefined && !(Number.isInteger(group) && (group as number) >= 0 && (group as number) < MAX_GROUPS)) return "入力が不正です";
+				if (cmd.ally !== undefined && (typeof cmd.ally !== "string" || cmd.ally.length > 64)) return "入力が不正です";
+				actions[id] = { type: "spell", spellId: cmd.spellId, ...(group !== undefined ? { group: group as number } : {}), ...(cmd.ally !== undefined ? { ally: cmd.ally as string } : {}) };
+			} else return "入力が不正です";
 		}
 	}
 	return { run: b.run === true, actions };
@@ -202,6 +215,7 @@ const pick = <T>(xs: T[], rng: () => number): T => xs[Math.floor(rng() * xs.leng
 export function applyLevelUps(c: Character, rng: () => number, events: CombatEvent[]) {
 	while (c.level < MAX_LEVEL && c.exp >= expForLevel(c.class, c.level + 1)) {
 		c.level++;
+		growSlots(c, c.level - 1);
 		const gain = Math.max(1, roll({ n: 1, d: CLASSES[c.class].hitDie }, rng) + vitBonus(c.stats.vit));
 		c.maxHp += gain;
 		if (isAlive(c)) c.hp += gain;
@@ -267,6 +281,77 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 		return { gi, mi: pick(idx, rng) };
 	};
 
+	const hurtMonster = (gi: number, mi: number, dmg: number) => {
+		const def = MONSTERS[combat.groups[gi]!.monsterId]!;
+		const inst = combat.groups[gi]!.members[mi]!;
+		inst.hp -= dmg;
+		inst.asleep = 0;
+		say("hit", `${def.name}に${dmg}のダメージ`);
+		if (inst.hp <= 0) say("kill", `${def.name}を倒した`);
+	};
+
+	const castSpell = (c: Character, cmd: Extract<Command, { type: "spell" }>) => {
+		const spell = spellDef(cmd.spellId);
+		const problem = spellProblem(c, spell);
+		if (problem || !spell) {
+			say("info", `${c.name}は呪文を唱えられなかった`);
+			return;
+		}
+		const fx = spell.effect;
+		let ally: Character | undefined;
+		if (fx.kind === "heal" || fx.kind === "revive") {
+			ally = party.find((p) => p.id === cmd.ally);
+			const valid = ally && (fx.kind === "heal" ? isAlive(ally) : ally.status === "dead");
+			if (!valid) {
+				say("info", `${c.name}の${spell.name}は効果がなかった`);
+				return; // not spent: the target was invalid
+			}
+		}
+		if ((fx.kind === "damage" || fx.kind === "sleep") && !monstersLeft(combat)) return;
+		c.sp[spell.level - 1] = (c.sp[spell.level - 1] ?? 0) - 1;
+		say("info", `${c.name}は${spell.name}を唱えた!`);
+		switch (fx.kind) {
+			case "damage": {
+				const t = targetMember(cmd.group ?? 0);
+				if (!t) return;
+				if (fx.target === "one") hurtMonster(t.gi, t.mi, Math.max(1, roll(fx.dice, rng)));
+				else
+					combat.groups[t.gi]!.members.forEach((m, mi) => {
+						if (m.hp > 0) hurtMonster(t.gi, mi, Math.max(1, roll(fx.dice, rng)));
+					});
+				return;
+			}
+			case "sleep": {
+				const t = targetMember(cmd.group ?? 0);
+				if (!t) return;
+				const g = combat.groups[t.gi]!;
+				const def = MONSTERS[g.monsterId]!;
+				const chance = clamp(0.2, 0.9, 0.8 - def.level * 0.08);
+				let n = 0;
+				for (const m of g.members) if (m.hp > 0 && rng() < chance) { m.asleep = 3; n++; }
+				say("info", n > 0 ? `${def.name}${n}体が眠りについた` : `${def.name}には効かなかった`);
+				return;
+			}
+			case "heal": {
+				const amount = Math.max(1, roll(fx.dice, rng));
+				ally!.hp = Math.min(ally!.maxHp, ally!.hp + amount);
+				say("info", `${ally!.name}のHPが${amount}回復した`);
+				return;
+			}
+			case "revive":
+				if (rng() < 0.65) {
+					ally!.status = "ok";
+					ally!.hp = Math.max(1, Math.floor(ally!.maxHp / 4));
+					say("info", `${ally!.name}は蘇った!`);
+				} else say("info", "蘇生に失敗した");
+				return;
+			case "bless":
+				combat.acBonus = Math.min(4, (combat.acBonus ?? 0) + 2);
+				say("info", "パーティは加護に包まれた");
+				return;
+		}
+	};
+
 	for (const a of actors) {
 		if (!monstersLeft(combat) || !party.some(isAlive)) break;
 		if (a.side === "p") {
@@ -275,6 +360,10 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 			const cmd = input.actions[c.id] ?? { type: "fight" as const, group: 0 };
 			if (cmd.type === "parry") {
 				say("info", `${c.name}は身を守っている`);
+				continue;
+			}
+			if (cmd.type === "spell") {
+				castSpell(c, cmd);
 				continue;
 			}
 			for (let n = 0; n < attacksPerRound(c); n++) {
@@ -290,19 +379,25 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 				}
 				const dmg = Math.max(1, roll(weapon?.dmg ?? FISTS, rng) + strBonus(c.stats.str));
 				inst.hp -= dmg;
+				inst.asleep = 0;
 				say("hit", `${c.name}は${def.name}に${dmg}のダメージ`);
 				if (inst.hp <= 0) say("kill", `${def.name}を倒した`);
 			}
 		} else {
 			const g = combat.groups[a.group]!;
-			if (g.members[a.member]!.hp <= 0) continue;
+			const self = g.members[a.member]!;
+			if (self.hp <= 0) continue;
+			if (self.asleep && self.asleep > 0) {
+				self.asleep--;
+				continue;
+			}
 			const def = MONSTERS[g.monsterId]!;
 			for (const atk of def.attacks) {
 				const front = party.filter((c, i) => i < FRONT_ROW_SIZE && isAlive(c));
 				const pool = front.length > 0 ? front : party.filter(isAlive);
 				if (pool.length === 0) break;
 				const target = pick(pool, rng);
-				const ac = armorClass(target) - (parrying.has(target.id) ? PARRY_AC : 0);
+				const ac = armorClass(target) - (parrying.has(target.id) ? PARRY_AC : 0) - (combat.acBonus ?? 0);
 				if (rng() >= hitChance(def.level + MONSTER_TO_HIT_BONUS, ac)) {
 					say("miss", `${def.name}の攻撃は${target.name}に外れた`);
 					continue;

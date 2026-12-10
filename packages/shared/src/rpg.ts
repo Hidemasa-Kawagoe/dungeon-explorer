@@ -5,6 +5,7 @@
  * Names and numbers here are original to this project (see docs/wizardry-proposal.md).
  */
 import { starterKit, type ItemEntry } from "./items";
+import { maxSlots } from "./spells";
 
 export type Alignment = "good" | "neutral" | "evil";
 export type RaceId = "human" | "elf" | "dwarf" | "halfling";
@@ -75,6 +76,8 @@ export interface Character {
 	hp: number;
 	maxHp: number;
 	items: ItemEntry[];
+	/** Remaining spell slots per spell level (1..7). All zeros for non-casters. */
+	sp: number[];
 	status: CharacterStatus;
 }
 
@@ -196,6 +199,7 @@ export function createCharacter(input: CreateInput, bonus: number): Character | 
 		hp,
 		maxHp: hp,
 		items: starterKit(input.class),
+		sp: maxSlots(input.class, 1),
 		status: "ok",
 	};
 }
@@ -258,14 +262,22 @@ export function normalizeRoster(v: unknown): Roster | null {
 	if (typeof v !== "object" || v === null) return null;
 	const r = v as Record<string, unknown>;
 	if (!Array.isArray(r.characters) || !Array.isArray(r.party)) return null;
-	if (r.version === 2) return v as Roster;
+	if (r.version === 2) {
+		// Characters saved before spells existed have no slots yet.
+		for (const c of r.characters as Character[]) if (!Array.isArray(c.sp)) c.sp = maxSlots(c.class, c.level);
+		return v as Roster;
+	}
 	if (r.version !== 1) return null;
 	let gold = 0;
 	const characters = (r.characters as Record<string, unknown>[]).map((c) => {
 		if (typeof c.gold === "number") gold += c.gold;
 		const { gold: _old, ...rest } = c;
 		const cls = rest.class as ClassId;
-		return { ...rest, items: Array.isArray(rest.items) ? rest.items : isClassId(cls) ? starterKit(cls) : [] } as unknown as Character;
+		return {
+			...rest,
+			items: Array.isArray(rest.items) ? rest.items : isClassId(cls) ? starterKit(cls) : [],
+			sp: isClassId(cls) ? maxSlots(cls, Number(rest.level) || 1) : [],
+		} as unknown as Character;
 	});
 	return { version: 2, gold, characters, party: r.party as string[] };
 }

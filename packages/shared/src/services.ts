@@ -6,6 +6,7 @@ import {
 	MAX_ITEMS, itemDef, sellPrice, type ItemEntry,
 } from "./items";
 import { isAlive, type Character, type Roster } from "./rpg";
+import { maxSlots, slotsFull, spellDef, spellProblem } from "./spells";
 
 const find = (roster: Roster, id: unknown): Character | undefined =>
 	typeof id === "string" ? roster.characters.find((c) => c.id === id) : undefined;
@@ -25,12 +26,50 @@ export function stayAtInn(roster: Roster, charId: unknown, room: unknown): strin
 	if (!c) return "キャラクターが見つかりません";
 	if (!isRoom(room)) return "部屋が不正です";
 	if (c.status !== "ok") return `${c.name}は宿屋では休めません(寺院へ)`;
-	if (c.hp >= c.maxHp) return `${c.name}は休む必要がありません`;
+	if (c.hp >= c.maxHp && slotsFull(c)) return `${c.name}は休む必要がありません`;
 	const cost = innCost(c, room);
 	if (roster.gold < cost) return `お金が足りません(${cost}G 必要)`;
 	roster.gold -= cost;
 	c.hp = Math.min(c.maxHp, c.hp + Math.ceil(c.maxHp * ROOMS[room].heal));
+	c.sp = maxSlots(c.class, c.level); // a night's sleep restores every spell slot
 	return null;
+}
+
+// ---- spells outside of battle -------------------------------------------------
+
+export type CastResult = { ok: true; message: string } | { ok: false; error: string };
+
+/** Cast a heal or revive spell from the party menu. Dice are rolled by `rng`. */
+export function castField(roster: Roster, casterId: unknown, spellId: unknown, targetId: unknown, rng: () => number): CastResult {
+	const caster = find(roster, casterId);
+	if (!caster) return { ok: false, error: "キャラクターが見つかりません" };
+	const spell = spellDef(spellId);
+	if (spell && !spell.field) return { ok: false, error: `${spell.name}は戦闘中にしか使えません` };
+	const problem = spellProblem(caster, spell);
+	if (problem || !spell) return { ok: false, error: problem ?? "呪文が見つかりません" };
+	const target = find(roster, targetId);
+	if (!target || !roster.party.includes(target.id)) return { ok: false, error: "対象が不正です" };
+	const fx = spell.effect;
+	if (fx.kind === "heal") {
+		if (!isAlive(target)) return { ok: false, error: `${target.name}は動けません` };
+		if (target.hp >= target.maxHp) return { ok: false, error: `${target.name}は元気です` };
+		let sum = fx.dice.plus ?? 0;
+		for (let i = 0; i < fx.dice.n; i++) sum += 1 + Math.floor(rng() * fx.dice.d);
+		caster.sp[spell.level - 1]!--;
+		target.hp = Math.min(target.maxHp, target.hp + Math.max(1, sum));
+		return { ok: true, message: `${target.name}のHPが回復した` };
+	}
+	if (fx.kind === "revive") {
+		if (target.status !== "dead") return { ok: false, error: `${target.name}は蘇生の必要がありません` };
+		caster.sp[spell.level - 1]!--;
+		if (rng() < 0.65) {
+			target.status = "ok";
+			target.hp = Math.max(1, Math.floor(target.maxHp / 4));
+			return { ok: true, message: `${target.name}は蘇った!` };
+		}
+		return { ok: true, message: "蘇生に失敗した" };
+	}
+	return { ok: false, error: "この呪文は使えません" };
 }
 
 // ---- temple -------------------------------------------------------------------

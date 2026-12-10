@@ -275,3 +275,64 @@ describe("town services", () => {
 		expect(roster.characters[0]!.items).toEqual([{ itemId: "short_sword", equipped: true }]);
 	});
 });
+
+describe("spells over the API", () => {
+	type State = { roster: Roster };
+	const get = async (c: ReturnType<typeof client>) => ((await (await c.call("")).json()) as State).roster;
+
+	async function makePriest(c: ReturnType<typeof client>, name: string) {
+		const { bonus } = (await (await c.call("/roll", "POST")).json()) as { bonus: number };
+		return c.call("/characters", "POST", {
+			name, race: "human", alignment: "good", class: "priest",
+			allocation: { str: 0, int: 0, pie: Math.min(bonus, 10), vit: Math.max(0, bonus - 10), agi: 0, luck: 0 },
+		});
+	}
+
+	it("new casters start with slots", async () => {
+		const c = client();
+		expect((await makePriest(c, "cleric")).status).toBe(200);
+		expect((await get(c)).characters[0]!.sp).toEqual([2, 0, 0, 0, 0, 0, 0]);
+	});
+
+	it("casts a field heal on the server, spends a slot and rejects bad requests", async () => {
+		const c = client();
+		await makePriest(c, "cleric");
+		await createFighter(c, "tank");
+		let r = await get(c);
+		const [p, f] = r.characters.map((x) => x.id) as [string, string];
+		await c.call("/party", "PUT", { ids: [p, f] });
+		// Hurt the fighter through the DO so there is something to heal.
+		const { env, runInDurableObject } = await import("cloudflare:test");
+		await runInDurableObject(env.PLAYER.getByName(c.pid.slice(4)), async (_i, state) => {
+			const roster = state.storage.kv.get("roster") as Roster;
+			roster.characters[1]!.hp = 1;
+			state.storage.kv.put("roster", roster);
+		});
+		const ok = await c.call("/cast", "POST", { casterId: p, spellId: "heal1", targetId: f });
+		expect(ok.status).toBe(200);
+		r = await get(c);
+		expect(r.characters[1]!.hp).toBeGreaterThan(1);
+		expect(r.characters[0]!.sp[0]).toBe(1);
+		expect((await c.call("/cast", "POST", { casterId: f, spellId: "heal1", targetId: p })).status).toBe(400); // fighter cannot cast
+		expect((await c.call("/cast", "POST", { casterId: p, spellId: "spark", targetId: f })).status).toBe(400);
+		expect((await c.call("/cast", "POST", { casterId: p, spellId: "heal1", targetId: "ghost" })).status).toBe(400);
+		expect((await c.call("/cast", "POST", {}, { origin: "https://evil.example" })).status).toBe(403);
+	});
+
+	it("accepts spell commands in a fight", async () => {
+		const c = client();
+		await makePriest(c, "cleric");
+		await createFighter(c, "tank");
+		const r = await get(c);
+		await c.call("/party", "PUT", { ids: r.characters.map((x) => x.id) });
+		for (let i = 0; i < 600; i++) {
+			const b = (await (await c.call("/step", "POST", { dungeonId: "demo", floor: 0 })).json()) as { encounter: boolean };
+			if (b.encounter) break;
+		}
+		const res = await c.call("/combat/round", "POST", { run: false, actions: { [r.characters[0]!.id]: { type: "spell", spellId: "bless" } } });
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { events: { text: string }[]; roster: Roster };
+		expect(body.events.some((e) => e.text.includes("加護"))).toBe(true);
+		expect(body.roster.characters[0]!.sp[0]).toBe(1);
+	});
+});

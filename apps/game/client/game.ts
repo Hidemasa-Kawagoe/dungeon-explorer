@@ -1,9 +1,11 @@
 import {
+	maxSlots,
 	hasAnyVisited, markVisited, moveForward, packVisited, reconcileSave, resolveArrival,
 	takeStairs, turnAround, turnLeft, turnRight,
 	type Character, type Combat, type DungeonManifest, type Roster, type Floor, type PlayerState,
 } from "@dungeon/shared";
 import * as api from "./api";
+import { Camp } from "./camp";
 import { CombatUI } from "./combat";
 import { drawMap } from "./mapview";
 import { FloorRenderer } from "./renderer";
@@ -41,6 +43,12 @@ export class Game {
 	private saveTimer: number | undefined;
 	private locked = false; // during floor transitions and fights
 	private inCombat = false;
+	private campOpen = false;
+	private camp = new Camp(
+		() => this.roster!,
+		(r) => this.setRoster(r),
+		() => { this.campOpen = false; },
+	);
 	private combatUI = new CombatUI((r) => this.setRoster(r));
 
 	private renderer: FloorRenderer;
@@ -86,7 +94,14 @@ export class Game {
 	// ---- input -------------------------------------------------------------
 	private onKey(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
-		if (this.inCombat) return; // the fight screen owns the keyboard
+		if (this.inCombat || this.campOpen) return; // the fight screen and party menu own the keyboard
+		if (e.code === "KeyC" && this.mode === "explore" && !e.repeat && this.roster && !this.locked && !this.anim) {
+			e.preventDefault();
+			this.campOpen = true;
+			this.queued = null;
+			this.camp.open();
+			return;
+		}
 		if (e.code === "KeyQ" && this.mode === "explore" && !e.repeat) {
 			e.preventDefault();
 			this.leave();
@@ -197,6 +212,7 @@ export class Game {
 
 	private async fight(combat: Combat) {
 		if (this.inCombat) return;
+		if (this.campOpen) this.camp.close();
 		this.inCombat = true;
 		this.locked = true;
 		this.queued = null;
@@ -258,6 +274,13 @@ export class Game {
 				const name = document.createElement("b");
 				name.textContent = c.name;
 				el.append(name, c.status === "dead" ? "戦闘不能" : c.status === "ashes" ? "灰" : `Lv${c.level} HP ${c.hp}/${c.maxHp}`);
+				const max = maxSlots(c.class, c.level);
+				if (max.some((m) => m > 0)) {
+					const sp = document.createElement("div");
+					sp.className = "sp";
+					sp.textContent = "呪文 " + max.map((m, i) => (m > 0 ? `${c.sp[i] ?? 0}/${m}` : "")).filter(Boolean).join(" ");
+					el.append(sp);
+				}
 				return el;
 			}),
 		);

@@ -68,3 +68,16 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 #party { z-index: 5; }
 #combat { z-index: 4; }
 .gold { font-weight: 700; color: #f0c27a; font-size: 14px; }
+#combat button.dim { opacity: .45; }
+.sp { font-size: 11px; opacity: .85; }
+
+/* ---- camp (party menu) ---- */
+#camp { position: fixed; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; background: rgba(6, 5, 12, .78); }
+.camp-box { display: flex; flex-direction: column; gap: 8px; align-items: center; min-width: 300px; max-width: 94vw; padding: 18px 22px; background: #11101a; border: 1px solid #5b4f7a; border-radius: 10px; }
+.camp-box h2 { margin: 0; font-size: 20px; }
+.camp-box button { min-width: 240px; padding: 10px 14px; font-size: 14px; color: inherit; background: #1d1a26; border: 1px solid #5b4f7a; border-radius: 6px; cursor: pointer; }
+.camp-box button:hover:not(:disabled) { background: #2a2540; }
+.camp-box button:disabled { opacity: .4; cursor: default; }
+.camp-box .msg { color: #f0c27a; font-size: 13px; }
+.camp-box .note { font-size: 13px; opacity: .8; }
+.camp-box button.back { min-width: 120px; opacity: .85; }

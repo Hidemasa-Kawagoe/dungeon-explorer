@@ -70,3 +70,5 @@ export interface RoundReply {
 	roster: Roster;
 }
 export const combatRound = (body: unknown) => send<RoundReply>("/combat/round", "POST", body);
+export const castSpell = (casterId: string, spellId: string, targetId: string) =>
+	send<{ roster: Roster; message: string }>("/cast", "POST", { casterId, spellId, targetId });
