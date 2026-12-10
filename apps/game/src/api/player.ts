@@ -20,7 +20,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
  * /api/player/characters            POST   create (uses the pending roll)
  * /api/player/characters/:id        DELETE | PATCH {name}
  * /api/player/party                 PUT    {ids}
- * /api/player/rest                  POST   free inn (placeholder)
+ * /api/player/inn                   POST   {characterId, room}
+ * /api/player/temple                POST   {characterId} revive (server rolls the dice)
+ * /api/player/shop/buy              POST   {characterId, itemId}
+ * /api/player/shop/sell             POST   {characterId, index}
+ * /api/player/equip                 POST   {characterId, index} toggle equip
  * /api/player/step                  POST   {dungeonId, floor} one step taken; may start a fight
  * /api/player/combat/round          POST   {run?, actions?} resolve one round
  */
@@ -37,7 +41,23 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 
 	if (a === "roll" && !id && method === "POST") return json(await stub(env, who).rollBonus(), noStore);
 
-	if (a === "rest" && !id && method === "POST") return fromResult(await stub(env, who).rest());
+	if ((a === "inn" || a === "temple" || a === "equip") && !id && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		const p = stub(env, who);
+		if (a === "inn") return fromResult(await p.stayAtInn(body.characterId, body.room));
+		if (a === "temple") return fromResult(await p.revive(body.characterId));
+		return fromResult(await p.toggleEquip(body.characterId, body.index));
+	}
+
+	if (a === "shop" && (id === "buy" || id === "sell") && rest.length === 2 && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		const p = stub(env, who);
+		return fromResult(id === "buy" ? await p.buyItem(body.characterId, body.itemId) : await p.sellItem(body.characterId, body.index));
+	}
 
 	if (a === "step" && !id && method === "POST") {
 		const body = await readJson(request, MAX_BODY);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	MONSTERS, createCharacter, createRng, encounterTable, generateEncounter, hitChance, parseRoundInput, resolveRound,
-	restParty, emptyRoster, roll, expForLevel, applyLevelUps,
+	roll, armorClass, expForLevel, applyLevelUps,
 	type Character, type Combat, type CombatEvent,
 } from "../src";
 
@@ -101,6 +101,7 @@ describe("resolveRound", () => {
 		expect(r.combat).toBeNull();
 		expect(r.rewards!.exp).toBe(3); // 12 exp / 4 winners
 		expect(r.party.every((p) => p.exp === 3)).toBe(true);
+		expect(r.rewards!.gold).toBeGreaterThanOrEqual(1); // party total, not per head
 		expect(r.events.some((e) => e.kind === "victory")).toBe(true);
 	});
 	it("wipes the party: revive, halve gold, end the fight", () => {
@@ -113,7 +114,6 @@ describe("resolveRound", () => {
 		for (const p of r.party) {
 			expect(p.status).toBe("ok");
 			expect(p.hp).toBe(p.maxHp);
-			expect(p.gold).toBe(50);
 		}
 	});
 	it("marks fallen characters dead and keeps them out of later rounds", () => {
@@ -194,18 +194,6 @@ describe("level ups", () => {
 	});
 });
 
-describe("rest", () => {
-	it("restores and revives everyone", () => {
-		const r = emptyRoster();
-		const c = hero("a");
-		c.hp = 0;
-		c.status = "dead";
-		r.characters.push(c);
-		restParty(r);
-		expect(r.characters[0]).toMatchObject({ hp: c.maxHp, status: "ok" });
-	});
-});
-
 /** Balance guard (the proposal's F4): a fresh 4-person party should usually survive the first floor. */
 describe("balance simulation", () => {
 	function fight(seed: number, floor: number, members: Character[]) {
@@ -239,5 +227,52 @@ describe("balance simulation", () => {
 			if (fight(s + 1, 3, [hero("a"), hero("b"), hero("c"), hero("d")]).out === "wipe") wipes++;
 		}
 		expect(wipes / N).toBeGreaterThan(0.4);
+	});
+});
+
+describe("equipment in combat", () => {
+	it("armor lowers armor class and the chance to be hit", () => {
+		const bare = hero("a");
+		const armored = { ...hero("a"), items: [...bare.items, { itemId: "plate_armor", equipped: true }, { itemId: "iron_shield", equipped: true }] };
+		expect(armorClass(bare)).toBe(10);
+		expect(armorClass(armored)).toBe(2);
+		const unequipped = { ...bare, items: [...bare.items, { itemId: "plate_armor", equipped: false }] };
+		expect(armorClass(unequipped)).toBe(10);
+		let hitsBare = 0;
+		let hitsArmored = 0;
+		const mk = (seed: number) => combat({ seed, groups: [{ monsterId: "orc", members: Array.from({ length: 3 }, () => ({ hp: 999, maxHp: 999 })) }] });
+		for (let seed = 1; seed <= 300; seed++) {
+			const tank = (c: Character) => ({ ...c, hp: 9999, maxHp: 9999 });
+			hitsBare += resolveRound(mk(seed), [tank(bare)], fightAll).events.filter((e) => e.kind === "hurt").length;
+			hitsArmored += resolveRound(mk(seed), [tank(armored)], fightAll).events.filter((e) => e.kind === "hurt").length;
+		}
+		expect(hitsArmored).toBeLessThan(hitsBare * 0.6);
+	});
+	it("a better weapon deals more damage than bare hands", () => {
+		const dmg = (c: Character) => {
+			let total = 0;
+			for (let seed = 1; seed <= 200; seed++) {
+				const r = resolveRound(combat({ seed, groups: [{ monsterId: "ogre", members: [{ hp: 9999, maxHp: 9999 }] }] }), [c], fightAll);
+				for (const e of r.events) {
+					const m = /(\d+)のダメージ/.exec(e.text);
+					if (e.kind === "hit" && m) total += Number(m[1]);
+				}
+			}
+			return total;
+		};
+		const armed = hero("a");
+		const unarmed = { ...armed, items: [] };
+		const sword = { ...armed, items: [{ itemId: "long_sword", equipped: true }] };
+		expect(dmg(sword)).toBeGreaterThan(dmg(armed));
+		expect(dmg(armed)).toBeGreaterThan(dmg(unarmed));
+	});
+	it("hands out drops to a living member with room", () => {
+		let dropped = 0;
+		for (let seed = 1; seed <= 400; seed++) {
+			const c = combat({ seed, groups: [{ monsterId: "goblin", members: [{ hp: 1, maxHp: 1 }] }] });
+			const r = resolveRound(c, party(2), { run: false, actions: {} });
+			if (r.outcome === "victory" && r.party.some((p) => p.items.length > 1)) dropped++;
+		}
+		expect(dropped).toBeGreaterThan(0);
 	});
 });

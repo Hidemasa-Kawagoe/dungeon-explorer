@@ -1,7 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-	ENCOUNTER_RATE, ID_PATTERN, addCharacter, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
-	isAlive, isRoster, parseRoundInput, renameCharacter, resolveRound, restParty, rollBonus, rollEncounterStep, setParty,
+	ENCOUNTER_RATE, ID_PATTERN, addCharacter, buyItem, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
+	isAlive, normalizeRoster, parseRoundInput, renameCharacter, resolveRound, reviveAtTemple, rollBonus, rollEncounterStep,
+	sellItem, setParty, stayAtInn, toggleEquip,
 	type Character, type Combat, type CombatEvent, type CreateInput, type Outcome, type Roster,
 } from "@dungeon/shared";
 
@@ -22,8 +23,7 @@ const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
  */
 export class PlayerDO extends DurableObject<Env> {
 	private load(): Roster {
-		const r = this.ctx.storage.kv.get(ROSTER_KEY);
-		return isRoster(r) ? r : emptyRoster();
+		return normalizeRoster(this.ctx.storage.kv.get(ROSTER_KEY)) ?? emptyRoster();
 	}
 	private save(r: Roster) {
 		this.ctx.storage.kv.put(ROSTER_KEY, r);
@@ -78,24 +78,50 @@ export class PlayerDO extends DurableObject<Env> {
 			const i = roster.characters.findIndex((c) => c.id === updated.id);
 			if (i >= 0) roster.characters[i] = updated;
 		}
+		if (r.rewards) roster.gold += r.rewards.gold;
+		if (r.outcome === "wipe") roster.gold = Math.floor(roster.gold / 2);
 		this.save(roster);
 		if (r.combat) this.ctx.storage.kv.put(COMBAT_KEY, r.combat);
 		else this.ctx.storage.kv.delete(COMBAT_KEY);
 		return { ok: true, combat: r.combat, outcome: r.outcome, events: r.events, roster, ...(r.rewards ? { rewards: r.rewards } : {}) };
 	}
 
-	/** Free inn (placeholder until phase 2-C adds prices). Not available mid-fight. */
-	rest(): Result<{ roster: Roster }> {
+	/** Run a town service on the roster; refused mid-fight. Saves only when the service succeeds. */
+	private service(fn: (roster: Roster) => string | null): Result<{ roster: Roster }> {
 		if (this.loadCombat()) return { ok: false, error: BUSY };
 		const roster = this.load();
-		restParty(roster);
+		const err = fn(roster);
+		if (err) return { ok: false, error: err };
 		this.save(roster);
 		return { ok: true, roster };
 	}
 
+	stayAtInn(characterId: unknown, room: unknown) {
+		return this.service((r) => stayAtInn(r, characterId, room));
+	}
+	buyItem(characterId: unknown, itemId: unknown) {
+		return this.service((r) => buyItem(r, characterId, itemId));
+	}
+	sellItem(characterId: unknown, index: unknown) {
+		return this.service((r) => sellItem(r, characterId, index));
+	}
+	toggleEquip(characterId: unknown, index: unknown) {
+		return this.service((r) => toggleEquip(r, characterId, index));
+	}
+
+	/** Temple revival: the dice are rolled here, on the server. */
+	revive(characterId: unknown): Result<{ roster: Roster; outcome: "revived" | "ashes" | "lost"; message: string }> {
+		if (this.loadCombat()) return { ok: false, error: BUSY };
+		const roster = this.load();
+		const res = reviveAtTemple(roster, characterId, createRng(randomSeed()));
+		if (!res.ok) return res;
+		this.save(roster);
+		return { ok: true, roster, outcome: res.outcome, message: res.message };
+	}
+
 	/** Roll the bonus points for the next character. Re-rolling replaces the pending roll. */
 	rollBonus(): { bonus: number } {
-		const bonus = rollBonus(createRng(crypto.getRandomValues(new Uint32Array(1))[0]!));
+		const bonus = rollBonus(createRng(randomSeed()));
 		this.ctx.storage.kv.put(BONUS_KEY, bonus);
 		return { bonus };
 	}

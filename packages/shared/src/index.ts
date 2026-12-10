@@ -11,3 +11,5 @@ export * from "./save";
 export * from "./editing";
 export * from "./rpg";
 export * from "./combat";
+export * from "./items";
+export * from "./services";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	addCharacter, applyAllocation, canEnterDungeon, createCharacter, createRng, deleteCharacter, eligibleClasses,
 	emptyRoster, expForLevel, formation, renameCharacter, rollBonus, setParty, startingHp, validateName,
-	MAX_PARTY, MAX_ROSTER, type Character, type CreateInput,
+	MAX_PARTY, MAX_ROSTER, normalizeRoster, type Character, type CreateInput,
 } from "../src";
 
 const alloc = (o: Partial<Record<string, number>> = {}) => ({ str: 0, int: 0, pie: 0, vit: 0, agi: 0, luck: 0, ...o });
@@ -44,7 +44,8 @@ describe("allocation", () => {
 describe("character creation", () => {
 	it("makes a level-1 character with derived hp and gold", () => {
 		const c = createCharacter(input(), 5) as Character;
-		expect(c).toMatchObject({ level: 1, exp: 0, hp: 10, maxHp: 10, gold: 100, status: "ok", name: "アリス" });
+		expect(c).toMatchObject({ level: 1, exp: 0, hp: 10, maxHp: 10, status: "ok", name: "アリス" });
+		expect(c.items).toEqual([{ itemId: "short_sword", equipped: true }]);
 		expect(c.stats.str).toBe(13);
 	});
 	it("applies the vitality bonus to hit points", () => {
@@ -140,5 +141,30 @@ describe("experience table", () => {
 		expect(expForLevel("fighter", 2)).toBe(1000);
 		expect(expForLevel("fighter", 3)).toBe(3000);
 		expect(expForLevel("fighter", 4)).toBe(7000);
+	});
+});
+
+describe("roster migration", () => {
+	it("upgrades a version-1 roster: pooled gold, starter items, no per-character gold", () => {
+		const old = {
+			version: 1, party: ["a"],
+			characters: [
+				{ ...make("a"), gold: 100, items: undefined },
+				{ ...make("b"), gold: 40, items: undefined },
+			],
+		};
+		const r = normalizeRoster(JSON.parse(JSON.stringify(old)))!;
+		expect(r.version).toBe(2);
+		expect(r.gold).toBe(140);
+		expect(r.characters.every((c) => !("gold" in c))).toBe(true);
+		expect(r.characters[0]!.items).toEqual([{ itemId: "short_sword", equipped: true }]);
+		expect(r.party).toEqual(["a"]);
+	});
+	it("passes version 2 through and rejects junk", () => {
+		const r = emptyRoster();
+		expect(normalizeRoster(r)).toBe(r);
+		expect(normalizeRoster(null)).toBeNull();
+		expect(normalizeRoster({ version: 9, characters: [], party: [] })).toBeNull();
+		expect(normalizeRoster({ version: 2 })).toBeNull();
 	});
 });

@@ -10,6 +10,8 @@ import {
 	type Character, type ClassId,
 } from "./rpg";
 import { createRng } from "./rng";
+import { armorBonus, equippedWeapon, itemDef } from "./items";
+import { giveDrop } from "./services";
 
 export interface Dice {
 	n: number;
@@ -40,6 +42,8 @@ export interface MonsterDef {
 	/** One entry per attack per turn. */
 	attacks: Dice[];
 	group: [min: number, max: number];
+	/** Rolled once per defeated group. */
+	drops?: { itemId: string; chance: number }[];
 }
 
 export const MONSTERS: Readonly<Record<string, MonsterDef>> = Object.fromEntries(
@@ -48,11 +52,11 @@ export const MONSTERS: Readonly<Record<string, MonsterDef>> = Object.fromEntries
 			{ id: "slime", name: "スライム", glyph: "🟢", hp: { n: 1, d: 8 }, ac: 9, level: 1, agi: 4, exp: 12, gold: { n: 1, d: 6 }, attacks: [{ n: 1, d: 3 }], group: [2, 5] },
 			{ id: "rat", name: "大ネズミ", glyph: "🐀", hp: { n: 1, d: 6 }, ac: 8, level: 1, agi: 8, exp: 10, gold: { n: 0, d: 1 }, attacks: [{ n: 1, d: 3 }], group: [2, 6] },
 			{ id: "kobold", name: "コボルド", glyph: "🦎", hp: { n: 1, d: 8, plus: 2 }, ac: 7, level: 2, agi: 6, exp: 25, gold: { n: 1, d: 10 }, attacks: [{ n: 1, d: 6 }], group: [1, 4] },
-			{ id: "goblin", name: "ゴブリン", glyph: "👺", hp: { n: 2, d: 6 }, ac: 7, level: 2, agi: 7, exp: 35, gold: { n: 2, d: 6 }, attacks: [{ n: 1, d: 6 }], group: [2, 4] },
-			{ id: "skeleton", name: "骸骨兵", glyph: "💀", hp: { n: 2, d: 8 }, ac: 6, level: 3, agi: 5, exp: 60, gold: { n: 2, d: 8 }, attacks: [{ n: 1, d: 8 }], group: [1, 4] },
+			{ id: "goblin", name: "ゴブリン", glyph: "👺", hp: { n: 2, d: 6 }, ac: 7, level: 2, agi: 7, exp: 35, gold: { n: 2, d: 6 }, attacks: [{ n: 1, d: 6 }], group: [2, 4], drops: [{ itemId: "dagger", chance: 0.15 }, { itemId: "cloth_robe", chance: 0.1 }] },
+			{ id: "skeleton", name: "骸骨兵", glyph: "💀", hp: { n: 2, d: 8 }, ac: 6, level: 3, agi: 5, exp: 60, gold: { n: 2, d: 8 }, attacks: [{ n: 1, d: 8 }], group: [1, 4], drops: [{ itemId: "short_sword", chance: 0.12 }, { itemId: "wood_shield", chance: 0.1 }] },
 			{ id: "bat", name: "吸血コウモリ", glyph: "🦇", hp: { n: 2, d: 4 }, ac: 5, level: 3, agi: 12, exp: 70, gold: { n: 0, d: 1 }, attacks: [{ n: 1, d: 4 }, { n: 1, d: 4 }], group: [2, 4] },
-			{ id: "orc", name: "オーク", glyph: "👹", hp: { n: 3, d: 8, plus: 2 }, ac: 5, level: 4, agi: 6, exp: 110, gold: { n: 3, d: 8 }, attacks: [{ n: 1, d: 10 }], group: [1, 3] },
-			{ id: "ogre", name: "オーガ", glyph: "🧌", hp: { n: 5, d: 8, plus: 5 }, ac: 4, level: 6, agi: 5, exp: 300, gold: { n: 5, d: 10 }, attacks: [{ n: 2, d: 6 }], group: [1, 2] },
+			{ id: "orc", name: "オーク", glyph: "👹", hp: { n: 3, d: 8, plus: 2 }, ac: 5, level: 4, agi: 6, exp: 110, gold: { n: 3, d: 8 }, attacks: [{ n: 1, d: 10 }], group: [1, 3], drops: [{ itemId: "war_hammer", chance: 0.1 }, { itemId: "chain_mail", chance: 0.06 }] },
+			{ id: "ogre", name: "オーガ", glyph: "🧌", hp: { n: 5, d: 8, plus: 5 }, ac: 4, level: 6, agi: 5, exp: 300, gold: { n: 5, d: 10 }, attacks: [{ n: 2, d: 6 }], group: [1, 2], drops: [{ itemId: "long_sword", chance: 0.12 }, { itemId: "plate_armor", chance: 0.05 }, { itemId: "iron_shield", chance: 0.1 }] },
 		] satisfies MonsterDef[]
 	).map((m) => [m.id, m]),
 );
@@ -172,6 +176,7 @@ export interface RoundResult {
 	party: Character[];
 	outcome: Outcome;
 	events: CombatEvent[];
+	/** gold is the party total (added to the shared funds by the caller). */
 	rewards?: { exp: number; gold: number };
 }
 
@@ -180,11 +185,12 @@ export const hitChance = (toHit: number, ac: number) => clamp(0.05, 0.95, 0.5 + 
 
 const strBonus = (str: number) => (str >= 18 ? 3 : str >= 17 ? 2 : str >= 15 ? 1 : str <= 5 ? -1 : 0);
 const CLASS_TO_HIT: Record<ClassId, number> = { fighter: 2, thief: 1, priest: 1, mage: 0 };
-const CLASS_WEAPON: Record<ClassId, Dice> = {
-	fighter: { n: 1, d: 8 }, thief: { n: 1, d: 6 }, priest: { n: 1, d: 6 }, mage: { n: 1, d: 4 },
-};
+/** Bare hands, used when nothing is wielded. */
+const FISTS: Dice = { n: 1, d: 2 };
 export const attacksPerRound = (c: Character) => (c.class === "fighter" ? Math.min(3, 1 + Math.floor(c.level / 5)) : 1);
 export const BASE_AC = 10;
+/** A character's armor class: lower is better. */
+export const armorClass = (c: Character) => BASE_AC - armorBonus(c.items);
 const PARRY_AC = 2;
 const MONSTER_TO_HIT_BONUS = 2;
 
@@ -276,12 +282,13 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 				if (!t) break;
 				const def = MONSTERS[combat.groups[t.gi]!.monsterId]!;
 				const inst = combat.groups[t.gi]!.members[t.mi]!;
-				const toHit = c.level + CLASS_TO_HIT[c.class] + strBonus(c.stats.str);
+				const weapon = equippedWeapon(c.items);
+				const toHit = c.level + CLASS_TO_HIT[c.class] + strBonus(c.stats.str) + (weapon?.toHit ?? 0);
 				if (rng() >= hitChance(toHit, def.ac)) {
 					say("miss", `${c.name}の攻撃は${def.name}に外れた`);
 					continue;
 				}
-				const dmg = Math.max(1, roll(CLASS_WEAPON[c.class], rng) + strBonus(c.stats.str));
+				const dmg = Math.max(1, roll(weapon?.dmg ?? FISTS, rng) + strBonus(c.stats.str));
 				inst.hp -= dmg;
 				say("hit", `${c.name}は${def.name}に${dmg}のダメージ`);
 				if (inst.hp <= 0) say("kill", `${def.name}を倒した`);
@@ -295,7 +302,7 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 				const pool = front.length > 0 ? front : party.filter(isAlive);
 				if (pool.length === 0) break;
 				const target = pick(pool, rng);
-				const ac = BASE_AC - (parrying.has(target.id) ? PARRY_AC : 0);
+				const ac = armorClass(target) - (parrying.has(target.id) ? PARRY_AC : 0);
 				if (rng() >= hitChance(def.level + MONSTER_TO_HIT_BONUS, ac)) {
 					say("miss", `${def.name}の攻撃は${target.name}に外れた`);
 					continue;
@@ -312,11 +319,10 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 	}
 
 	if (!party.some(isAlive)) {
-		// Wipe: everyone is carried back to town, revived, minus half their gold.
+		// Wipe: everyone is carried back to town and revived. (The caller halves the party funds.)
 		for (const c of party) {
 			c.status = "ok";
 			c.hp = c.maxHp;
-			c.gold = Math.floor(c.gold / 2);
 		}
 		say("wipe", "パーティは全滅した… 街へ運び戻された");
 		return finish("wipe");
@@ -332,14 +338,21 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 		}
 		const winners = party.filter(isAlive);
 		const shareExp = Math.max(1, Math.floor(exp / winners.length));
-		const shareGold = Math.floor(gold / winners.length);
-		say("victory", `敵をすべて倒した! 経験値 ${shareExp} と ${shareGold}G を得た`);
+		say("victory", `敵をすべて倒した! 経験値 ${shareExp} と ${gold}G を得た`);
 		for (const c of winners) {
 			c.exp += shareExp;
-			c.gold += shareGold;
 			applyLevelUps(c, rng, events);
 		}
-		return finish("victory", { rewards: { exp: shareExp, gold: shareGold } });
+		for (const g of combat.groups) {
+			for (const d of MONSTERS[g.monsterId]!.drops ?? []) {
+				if (rng() >= d.chance) continue;
+				const who = giveDrop(party, d.itemId, rng);
+				const name = itemDef(d.itemId)?.name ?? d.itemId;
+				say("info", who ? `${who.name}は${name}を手に入れた` : `${name}を見つけたが、持ちきれなかった`);
+				break; // at most one drop per group
+			}
+		}
+		return finish("victory", { rewards: { exp: shareExp, gold } });
 	}
 
 	return finish("ongoing");

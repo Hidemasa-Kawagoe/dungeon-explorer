@@ -257,7 +257,7 @@ export class Game {
 				el.className = "pm";
 				const name = document.createElement("b");
 				name.textContent = c.name;
-				el.append(name, c.status === "dead" ? "戦闘不能" : `Lv${c.level} HP ${c.hp}/${c.maxHp}`);
+				el.append(name, c.status === "dead" ? "戦闘不能" : c.status === "ashes" ? "灰" : `Lv${c.level} HP ${c.hp}/${c.maxHp}`);
 				return el;
 			}),
 		);

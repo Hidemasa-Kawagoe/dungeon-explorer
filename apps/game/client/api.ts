@@ -55,7 +55,12 @@ export const createCharacter = (body: unknown) => send<{ roster: Roster }>("/cha
 export const deleteCharacter = (id: string) => send<{ roster: Roster }>(`/characters/${id}`, "DELETE");
 export const renameCharacter = (id: string, name: string) => send<{ roster: Roster }>(`/characters/${id}`, "PATCH", { name });
 export const setParty = (ids: string[]) => send<{ roster: Roster }>("/party", "PUT", { ids });
-export const rest = () => send<{ roster: Roster }>("/rest", "POST", {});
+export const stayAtInn = (characterId: string, room: string) => send<{ roster: Roster }>("/inn", "POST", { characterId, room });
+export const revive = (characterId: string) =>
+	send<{ roster: Roster; outcome: "revived" | "ashes" | "lost"; message: string }>("/temple", "POST", { characterId });
+export const buy = (characterId: string, itemId: string) => send<{ roster: Roster }>("/shop/buy", "POST", { characterId, itemId });
+export const sell = (characterId: string, index: number) => send<{ roster: Roster }>("/shop/sell", "POST", { characterId, index });
+export const toggleEquip = (characterId: string, index: number) => send<{ roster: Roster }>("/equip", "POST", { characterId, index });
 export const step = (dungeonId: string, floor: number) =>
 	send<{ encounter: boolean; combat: Combat | null }>("/step", "POST", { dungeonId, floor });
 export interface RoundReply {

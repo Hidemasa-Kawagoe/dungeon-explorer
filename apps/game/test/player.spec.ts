@@ -28,7 +28,7 @@ describe("player API", () => {
 	it("starts with an empty roster and issues an identity cookie", async () => {
 		const res = await SELF.fetch(`${ORIGIN}/api/player`);
 		expect(res.headers.get("set-cookie")).toMatch(/^pid=/);
-		expect(((await res.json()) as { roster: Roster }).roster).toEqual({ version: 1, characters: [], party: [] });
+		expect(((await res.json()) as { roster: Roster }).roster).toEqual({ version: 2, gold: 200, characters: [], party: [] });
 	});
 
 	it("creates a character with the server-rolled bonus and persists it", async () => {
@@ -37,7 +37,8 @@ describe("player API", () => {
 		expect(res.status).toBe(200);
 		const { roster } = (await (await c.call("")).json()) as { roster: Roster };
 		expect(roster.characters).toHaveLength(1);
-		expect(roster.characters[0]).toMatchObject({ name: "アリス", level: 1, class: "fighter", gold: 100 });
+		expect(roster.characters[0]).toMatchObject({ name: "アリス", level: 1, class: "fighter", items: [{ itemId: "short_sword", equipped: true }] });
+		expect(roster.gold).toBe(200);
 	});
 
 	it("requires a roll, and a roll buys exactly one character", async () => {
@@ -145,7 +146,7 @@ describe("encounters and combat", () => {
 		expect(again.combat).toEqual(fight);
 		expect((await c.call("/party", "PUT", { ids: [ids[0]] })).status).toBe(400);
 		expect((await c.call(`/characters/${ids[2]}`, "DELETE")).status).toBe(400);
-		expect((await c.call("/rest", "POST", {})).status).toBe(400);
+		expect((await c.call("/shop/buy", "POST", { characterId: ids[0], itemId: "wood_staff" })).status).toBe(400); // busy
 	});
 
 	it("resolves rounds until the fight ends, then frees the roster", async () => {
@@ -164,7 +165,7 @@ describe("encounters and combat", () => {
 		expect(outcome).not.toBe("ongoing");
 		const after = await state(c);
 		expect(after.combat).toBeNull();
-		expect((await c.call("/rest", "POST", {})).status).toBe(200);
+		expect((await c.call("/shop/buy", "POST", { characterId: (await state(c)).roster.characters[0]!.id, itemId: "wood_staff" })).status).toBe(200);
 	});
 
 	it("rejects combat actions when no fight is active and bad inputs", async () => {
@@ -185,7 +186,6 @@ describe("encounters and combat", () => {
 		const c = client();
 		await readyParty(c);
 		for (let attempt = 0; attempt < 20; attempt++) {
-			await c.call("/rest", "POST", {});
 			await walkIntoFight(c);
 			let last: { outcome: string } = { outcome: "ongoing" };
 			for (let i = 0; i < 60 && last.outcome === "ongoing"; i++) {
@@ -198,5 +198,80 @@ describe("encounters and combat", () => {
 			}
 		}
 		throw new Error("never won a fight");
+	});
+});
+
+describe("town services", () => {
+	type State = { roster: Roster };
+	const get = async (c: ReturnType<typeof client>) => ((await (await c.call("")).json()) as State).roster;
+	async function one() {
+		const c = client();
+		await createFighter(c, "hero");
+		const roster = await get(c);
+		return { c, id: roster.characters[0]!.id };
+	}
+
+	it("buys and sells with the shared funds, and the server owns the prices", async () => {
+		const { c, id } = await one();
+		expect((await c.call("/shop/buy", "POST", { characterId: id, itemId: "wood_shield" })).status).toBe(200);
+		let r = await get(c);
+		expect(r.gold).toBe(150);
+		expect(r.characters[0]!.items).toHaveLength(2);
+		expect((await c.call("/shop/buy", "POST", { characterId: id, itemId: "plate_armor", price: 0 })).status).toBe(400); // too expensive; client price ignored
+		expect((await c.call("/shop/sell", "POST", { characterId: id, index: 1 })).status).toBe(200);
+		r = await get(c);
+		expect(r.gold).toBe(175);
+		expect((await c.call("/shop/sell", "POST", { characterId: id, index: 7 })).status).toBe(400);
+		expect((await c.call("/shop/buy", "POST", { characterId: "nope", itemId: "wood_shield" })).status).toBe(400);
+	});
+
+	it("equips and unequips", async () => {
+		const { c, id } = await one();
+		await c.call("/shop/buy", "POST", { characterId: id, itemId: "leather_armor" });
+		expect((await c.call("/equip", "POST", { characterId: id, index: 1 })).status).toBe(200);
+		expect((await get(c)).characters[0]!.items[1]!.equipped).toBe(true);
+		await c.call("/equip", "POST", { characterId: id, index: 1 });
+		expect((await get(c)).characters[0]!.items[1]!.equipped).toBe(false);
+		expect((await c.call("/equip", "POST", { characterId: id, index: -1 })).status).toBe(400);
+	});
+
+	it("inn: rejects the healthy, charges the injured", async () => {
+		const { c, id } = await one();
+		expect((await c.call("/inn", "POST", { characterId: id, room: "common" })).status).toBe(400); // already healthy
+		expect((await c.call("/inn", "POST", { characterId: id, room: "suite" })).status).toBe(400);
+	});
+
+	it("temple: only the dead can be revived", async () => {
+		const { c, id } = await one();
+		expect((await c.call("/temple", "POST", { characterId: id })).status).toBe(400);
+		expect((await c.call("/temple", "POST", {})).status).toBe(400);
+	});
+
+	it("rejects cross-origin and malformed service requests", async () => {
+		const { c, id } = await one();
+		expect((await c.call("/shop/buy", "POST", { characterId: id, itemId: "dagger" }, { origin: "https://evil.example" })).status).toBe(403);
+		expect((await c.call("/shop/steal", "POST", {})).status).toBe(404);
+		expect((await c.call("/shop/buy", "POST", [])).status).toBe(400);
+		expect((await c.call("/shop/buy", "GET")).status).toBe(405);
+	});
+
+	it("upgrades a roster stored in the version-1 shape", async () => {
+		const c = client();
+		await createFighter(c, "old");
+		const stub = (await import("cloudflare:test")).env.PLAYER;
+		const pid = c.pid.slice(4);
+		const obj = stub.getByName(pid);
+		const { runInDurableObject } = await import("cloudflare:test");
+		await runInDurableObject(obj, async (_i, state) => {
+			const r = state.storage.kv.get("roster") as Record<string, any>;
+			state.storage.kv.put("roster", {
+				version: 1, party: [],
+				characters: r.characters.map((x: any) => ({ ...x, gold: 70, items: undefined })),
+			});
+		});
+		const roster = await get(c);
+		expect(roster.version).toBe(2);
+		expect(roster.gold).toBe(70);
+		expect(roster.characters[0]!.items).toEqual([{ itemId: "short_sword", equipped: true }]);
 	});
 });

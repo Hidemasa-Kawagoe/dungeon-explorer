@@ -4,6 +4,7 @@
  *
  * Names and numbers here are original to this project (see docs/wizardry-proposal.md).
  */
+import { starterKit, type ItemEntry } from "./items";
 
 export type Alignment = "good" | "neutral" | "evil";
 export type RaceId = "human" | "elf" | "dwarf" | "halfling";
@@ -18,7 +19,7 @@ export const MAX_ROSTER = 20;
 export const MAX_PARTY = 6;
 export const FRONT_ROW_SIZE = 3;
 export const NAME_MAX = 12;
-export const START_GOLD = 100;
+export const START_GOLD = 200;
 
 export interface RaceDef {
 	id: RaceId;
@@ -60,7 +61,7 @@ export const isRaceId = (v: unknown): v is RaceId => typeof v === "string" && Ob
 export const isClassId = (v: unknown): v is ClassId => typeof v === "string" && Object.hasOwn(CLASSES, v);
 export const isAlignment = (v: unknown): v is Alignment => v === "good" || v === "neutral" || v === "evil";
 
-export type CharacterStatus = "ok" | "dead";
+export type CharacterStatus = "ok" | "dead" | "ashes";
 
 export interface Character {
 	id: string;
@@ -73,19 +74,21 @@ export interface Character {
 	stats: Stats;
 	hp: number;
 	maxHp: number;
-	gold: number;
+	items: ItemEntry[];
 	status: CharacterStatus;
 }
 
 /** Everything the player owns outside a dungeon run. */
 export interface Roster {
-	version: 1;
+	version: 2;
+	/** Party funds, shared by everyone. */
+	gold: number;
 	characters: Character[];
 	/** Character ids in formation order: the first FRONT_ROW_SIZE are the front row. */
 	party: string[];
 }
 
-export const emptyRoster = (): Roster => ({ version: 1, characters: [], party: [] });
+export const emptyRoster = (): Roster => ({ version: 2, gold: START_GOLD, characters: [], party: [] });
 
 // ---- derived values ---------------------------------------------------------
 
@@ -192,7 +195,7 @@ export function createCharacter(input: CreateInput, bonus: number): Character | 
 		stats,
 		hp,
 		maxHp: hp,
-		gold: START_GOLD,
+		items: starterKit(input.class),
 		status: "ok",
 	};
 }
@@ -247,20 +250,26 @@ export function formation(roster: Roster): { front: Character[]; back: Character
 	return { front: members.slice(0, FRONT_ROW_SIZE), back: members.slice(FRONT_ROW_SIZE) };
 }
 
-/** Lenient structural check for data read back from storage. */
-export function isRoster(v: unknown): v is Roster {
-	if (typeof v !== "object" || v === null) return false;
-	const r = v as Roster;
-	return r.version === 1 && Array.isArray(r.characters) && Array.isArray(r.party);
+/**
+ * Read a stored roster, upgrading older shapes: version 1 had per-character gold and no items.
+ * Returns null for anything that is not a roster at all.
+ */
+export function normalizeRoster(v: unknown): Roster | null {
+	if (typeof v !== "object" || v === null) return null;
+	const r = v as Record<string, unknown>;
+	if (!Array.isArray(r.characters) || !Array.isArray(r.party)) return null;
+	if (r.version === 2) return v as Roster;
+	if (r.version !== 1) return null;
+	let gold = 0;
+	const characters = (r.characters as Record<string, unknown>[]).map((c) => {
+		if (typeof c.gold === "number") gold += c.gold;
+		const { gold: _old, ...rest } = c;
+		const cls = rest.class as ClassId;
+		return { ...rest, items: Array.isArray(rest.items) ? rest.items : isClassId(cls) ? starterKit(cls) : [] } as unknown as Character;
+	});
+	return { version: 2, gold, characters, party: r.party as string[] };
 }
 
 export const MAX_LEVEL = 20;
 export const isAlive = (c: Character) => c.status === "ok" && c.hp > 0;
 
-/** Placeholder inn: restore everyone (revives the dead). Paid, graded resting arrives in phase 2-C. */
-export function restParty(roster: Roster): void {
-	for (const c of roster.characters) {
-		c.hp = c.maxHp;
-		c.status = "ok";
-	}
-}

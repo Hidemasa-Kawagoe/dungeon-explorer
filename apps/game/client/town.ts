@@ -1,4 +1,6 @@
 import {
+	ITEMS, ROOMS, SLOT_NAMES, armorBonus, canUse, innCost, itemDef, reviveChance, reviveCost, sellPrice, BASE_AC,
+	type ItemDef, type Room,
 	ALIGNMENT_NAMES, CLASSES, FRONT_ROW_SIZE, MAX_PARTY, NAME_MAX, RACES, STAT_KEYS, STAT_NAMES, MAX_STAT,
 	applyAllocation, canEnterDungeon, eligibleClasses, expForLevel, formation,
 	type Alignment, type Character, type ClassId, type RaceId, type Roster, type Stats,
@@ -21,7 +23,12 @@ function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 export const describe = (c: Character) =>
-	`${c.name}  ${RACES[c.race].name}/${CLASSES[c.class].name}/${ALIGNMENT_NAMES[c.alignment]}  Lv${c.level}  ${c.status === "dead" ? "戦闘不能" : `HP ${c.hp}/${c.maxHp}`}`;
+	`${c.name}  ${RACES[c.race].name}/${CLASSES[c.class].name}/${ALIGNMENT_NAMES[c.alignment]}  Lv${c.level}  ${STATUS_TEXT[c.status] ?? `HP ${c.hp}/${c.maxHp}`}`;
+
+const STATUS_TEXT: Partial<Record<Character["status"], string>> = { dead: "戦闘不能", ashes: "灰" };
+const itemInfo = (d: ItemDef) =>
+	d.dmg ? `${d.dmg.n}d${d.dmg.d}${d.dmg.plus ? `+${d.dmg.plus}` : ""}${d.toHit ? ` 命中+${d.toHit}` : ""}` : `AC-${d.ac ?? 0}`;
+const classNames = (d: ItemDef) => d.classes.map((c) => CLASSES[c].name).join("・");
 
 /** Town: training ground (create/rename/delete), tavern (party), and the way into a dungeon. */
 export class Town {
@@ -70,21 +77,112 @@ export class Town {
 		const ready = canEnterDungeon(this.roster);
 		this.render(
 			"街",
+			this.goldLine(),
 			this.partyLine(),
 			h("button", { onclick: () => this.training() }, "訓練所(キャラクターの作成・管理)"),
 			h("button", { onclick: () => this.tavern() }, "酒場(パーティ編成)"),
-			h("button", { onclick: () => void this.rest() }, "宿屋で休む(無料・仮)"),
+			h("button", { onclick: () => this.inn() }, "宿屋(HP回復)"),
+			h("button", { onclick: () => this.shop() }, "商店(売買・装備)"),
+			h("button", { onclick: () => this.temple() }, "寺院(蘇生)"),
 			h("button", { onclick: () => this.dungeonList(), disabled: !ready }, ready ? "ダンジョンへ向かう" : "ダンジョンへ向かう(パーティが必要)"),
 		);
 	}
 
-	private async rest() {
-		const res = await api.rest();
+	private goldLine() {
+		return h("div", { class: "gold" }, `所持金 ${this.roster.gold}G`);
+	}
+
+	private async act<T extends { roster: Roster }>(p: Promise<api.Outcome<T>>, redraw: () => void, ok?: (r: T) => string) {
+		const res = await p;
 		if (res.ok) {
 			this.roster = res.roster;
-			this.message = "全員のHPが回復しました";
+			if (ok) this.message = ok(res);
 		} else this.message = res.error;
-		this.home();
+		redraw();
+	}
+
+	// ---- inn ---------------------------------------------------------------
+	private inn() {
+		const rows = this.roster.characters.map((c) => {
+			const hurt = c.status === "ok" && c.hp < c.maxHp;
+			const room = (r: Room) => {
+				const cost = innCost(c, r);
+				return h("button", { disabled: !hurt || this.roster.gold < cost, onclick: () => void this.act(api.stayAtInn(c.id, r), () => this.inn(), () => `${c.name}は${ROOMS[r].name}で休んだ`) },
+					`${ROOMS[r].name} ${cost}G`);
+			};
+			return h("div", { class: "char" }, h("div", { class: "char-name" }, describe(c)),
+				c.status === "ok" ? h("div", { class: "char-ops" }, room("common"), room("private")) : h("span", { class: "tag" }, "寺院へ"));
+		});
+		this.render(
+			"宿屋", this.goldLine(),
+			h("div", { class: "note" }, "相部屋はHP半分、個室は全回復。料金はレベルに比例します。"),
+			...(rows.length ? rows : [h("div", { class: "note" }, "キャラクターがいません。")]),
+			h("button", { class: "back", onclick: () => this.home() }, "戻る"),
+		);
+	}
+
+	// ---- temple ------------------------------------------------------------
+	private temple() {
+		const dead = this.roster.characters.filter((c) => c.status !== "ok");
+		const rows = dead.map((c) => {
+			const cost = reviveCost(c);
+			return h("div", { class: "char" },
+				h("div", { class: "char-name" }, describe(c), h("span", { class: "tag dim" }, `成功率 ${Math.round(reviveChance(c) * 100)}%`)),
+				h("div", { class: "char-ops" },
+					h("button", {
+						disabled: this.roster.gold < cost,
+						onclick: () => {
+							const warn = c.status === "ashes" ? "失敗するとこのキャラクターは永遠に失われます。" : "失敗すると灰になります。";
+							if (window.confirm(`${c.name}を蘇生します(${cost}G)。${warn}よろしいですか?`)) void this.act(api.revive(c.id), () => this.temple(), (r) => r.message);
+						},
+					}, `蘇生 ${cost}G`)));
+		});
+		this.render(
+			"寺院", this.goldLine(),
+			...(rows.length ? rows : [h("div", { class: "note" }, "蘇生が必要なキャラクターはいません。")]),
+			h("button", { class: "back", onclick: () => this.home() }, "戻る"),
+		);
+	}
+
+	// ---- shop & equipment ---------------------------------------------------
+	private shopChar: string | null = null;
+
+	private shop() {
+		const chars = this.roster.characters;
+		if (chars.length === 0) {
+			this.render("商店", this.goldLine(), h("div", { class: "note" }, "キャラクターがいません。"), h("button", { class: "back", onclick: () => this.home() }, "戻る"));
+			return;
+		}
+		const c = chars.find((x) => x.id === this.shopChar) ?? chars[0]!;
+		this.shopChar = c.id;
+		const redraw = () => this.shop();
+
+		const picker = h("label", { class: "field" }, "対象",
+			h("select", { onchange: (e: Event) => { this.shopChar = (e.target as HTMLSelectElement).value; this.shop(); } },
+				...chars.map((x) => h("option", { value: x.id, selected: x.id === c.id }, x.name))));
+		const mine = c.items.map((e, i) => {
+			const d = itemDef(e.itemId);
+			if (!d) return null;
+			return h("div", { class: "char" },
+				h("div", { class: "char-name" }, `${d.name}`, h("span", { class: "tag dim" }, `${SLOT_NAMES[d.slot]} ${itemInfo(d)}`), e.equipped ? h("span", { class: "tag" }, "装備中") : null),
+				h("div", { class: "char-ops" },
+					h("button", { disabled: !e.equipped && !canUse(c, d.id), onclick: () => void this.act(api.toggleEquip(c.id, i), redraw) }, e.equipped ? "外す" : "装備"),
+					h("button", { onclick: () => void this.act(api.sell(c.id, i), redraw, () => `${d.name}を ${sellPrice(d)}G で売った`) }, `売る ${sellPrice(d)}G`)));
+		});
+		const goods = Object.values(ITEMS).map((d) =>
+			h("div", { class: "char" },
+				h("div", { class: "char-name" }, d.name, h("span", { class: "tag dim" }, `${SLOT_NAMES[d.slot]} ${itemInfo(d)}`), h("span", { class: "tag dim" }, classNames(d))),
+				h("div", { class: "char-ops" },
+					h("button", { disabled: this.roster.gold < d.price || c.items.length >= 8, onclick: () => void this.act(api.buy(c.id, d.id), redraw, () => `${d.name}を買った`) }, `買う ${d.price}G`))));
+		this.render(
+			"商店", this.goldLine(), picker,
+			h("div", { class: "note" }, `${describe(c)} / AC ${BASE_AC - armorBonus(c.items)} / 持ち物 ${c.items.length}/8`),
+			h("h3", {}, "持ち物"),
+			...(mine.some(Boolean) ? mine : [h("div", { class: "note" }, "何も持っていません。")]),
+			h("h3", {}, "商品"),
+			...goods,
+			h("button", { class: "back", onclick: () => this.home() }, "戻る"),
+		);
 	}
 
 	private dungeonList() {
