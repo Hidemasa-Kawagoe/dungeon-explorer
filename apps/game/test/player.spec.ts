@@ -1,6 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Roster } from "@dungeon/shared";
+import type { Combat, Roster } from "@dungeon/shared";
 
 const ORIGIN = "https://example.com";
 const alloc = (o: Record<string, number> = {}) => ({ str: 0, int: 0, pie: 0, vit: 0, agi: 0, luck: 0, ...o });
@@ -102,5 +102,101 @@ describe("player API", () => {
 		const c = client();
 		for (let i = 0; i < 20; i++) expect((await createFighter(c, `n${i}`)).status).toBe(200);
 		expect((await createFighter(c, "overflow")).status).toBe(400);
+	});
+});
+
+describe("encounters and combat", () => {
+	type State = { roster: Roster; combat: Combat | null };
+	const state = async (c: ReturnType<typeof client>) => (await (await c.call("")).json()) as State;
+
+	async function readyParty(c: ReturnType<typeof client>) {
+		for (const n of ["a", "b", "c"]) await createFighter(c, n);
+		const ids = (await state(c)).roster.characters.map((x) => x.id);
+		await c.call("/party", "PUT", { ids });
+		return ids;
+	}
+	/** Walk until a fight starts (7% per step; 600 steps all missing is ~1e-19). */
+	async function walkIntoFight(c: ReturnType<typeof client>) {
+		for (let i = 0; i < 600; i++) {
+			const res = await c.call("/step", "POST", { dungeonId: "demo", floor: 0 });
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as { encounter: boolean; combat: Combat | null };
+			if (body.encounter) return body.combat!;
+		}
+		throw new Error("no encounter");
+	}
+
+	it("never starts a fight without a living party", async () => {
+		const c = client();
+		for (let i = 0; i < 100; i++) {
+			const body = (await (await c.call("/step", "POST", { dungeonId: "demo", floor: 0 })).json()) as { encounter: boolean };
+			expect(body.encounter).toBe(false);
+		}
+	});
+
+	it("starts a fight on the server, resumes it on reload and blocks roster changes meanwhile", async () => {
+		const c = client();
+		const ids = await readyParty(c);
+		const fight = await walkIntoFight(c);
+		expect(fight.groups.length).toBeGreaterThan(0);
+		expect((await state(c)).combat).toEqual(fight);
+		// a further step returns the same fight instead of starting another
+		const again = (await (await c.call("/step", "POST", { dungeonId: "demo", floor: 0 })).json()) as { combat: Combat };
+		expect(again.combat).toEqual(fight);
+		expect((await c.call("/party", "PUT", { ids: [ids[0]] })).status).toBe(400);
+		expect((await c.call(`/characters/${ids[2]}`, "DELETE")).status).toBe(400);
+		expect((await c.call("/rest", "POST", {})).status).toBe(400);
+	});
+
+	it("resolves rounds until the fight ends, then frees the roster", async () => {
+		const c = client();
+		await readyParty(c);
+		await walkIntoFight(c);
+		let outcome = "ongoing";
+		for (let i = 0; i < 60 && outcome === "ongoing"; i++) {
+			const res = await c.call("/combat/round", "POST", { run: false, actions: {} });
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as { outcome: string; events: unknown[]; combat: Combat | null; roster: Roster };
+			expect(body.events.length).toBeGreaterThan(0);
+			outcome = body.outcome;
+			expect(body.combat === null).toBe(outcome !== "ongoing");
+		}
+		expect(outcome).not.toBe("ongoing");
+		const after = await state(c);
+		expect(after.combat).toBeNull();
+		expect((await c.call("/rest", "POST", {})).status).toBe(200);
+	});
+
+	it("rejects combat actions when no fight is active and bad inputs", async () => {
+		const c = client();
+		await readyParty(c);
+		expect((await c.call("/combat/round", "POST", {})).status).toBe(400);
+		await walkIntoFight(c);
+		expect((await c.call("/combat/round", "POST", { actions: { x: { type: "cast" } } })).status).toBe(400);
+		expect((await c.call("/combat/round", "POST", [])).status).toBe(400);
+		expect((await c.call("/step", "POST", { dungeonId: "../x", floor: 0 })).status).toBe(400);
+		expect((await c.call("/step", "POST", { dungeonId: "demo", floor: 99 })).status).toBe(400);
+		expect((await c.call("/combat/round", "POST", { run: false }, { origin: "https://evil.example" })).status).toBe(403);
+		expect((await c.call("/combat/round", "GET")).status).toBe(405);
+	});
+
+	it("persists experience and gold after a victory", async () => {
+		// Run fights until one is won; the winner's characters must have gained exp.
+		const c = client();
+		await readyParty(c);
+		for (let attempt = 0; attempt < 20; attempt++) {
+			await c.call("/rest", "POST", {});
+			await walkIntoFight(c);
+			let last: { outcome: string } = { outcome: "ongoing" };
+			for (let i = 0; i < 60 && last.outcome === "ongoing"; i++) {
+				last = (await (await c.call("/combat/round", "POST", { run: false, actions: {} })).json()) as { outcome: string };
+			}
+			if (last.outcome === "victory") {
+				const { roster } = await state(c);
+				expect(roster.characters.some((x) => x.exp > 0)).toBe(true);
+				return;
+			}
+		}
+		throw new Error("never won a fight");
 	});
 });

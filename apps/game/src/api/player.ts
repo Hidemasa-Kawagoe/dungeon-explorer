@@ -20,6 +20,9 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
  * /api/player/characters            POST   create (uses the pending roll)
  * /api/player/characters/:id        DELETE | PATCH {name}
  * /api/player/party                 PUT    {ids}
+ * /api/player/rest                  POST   free inn (placeholder)
+ * /api/player/step                  POST   {dungeonId, floor} one step taken; may start a fight
+ * /api/player/combat/round          POST   {run?, actions?} resolve one round
  */
 export async function handlePlayer(request: Request, env: Env, who: PlayerIdentity, rest: string[]): Promise<Response> {
 	const method = request.method;
@@ -27,12 +30,27 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 
 	if (!a) {
 		if (method !== "GET") return error(405, "method not allowed");
-		return json({ roster: await stub(env, who).getRoster() }, noStore);
+		return json(await stub(env, who).getState(), noStore); // { roster, combat }
 	}
 	if (method === "GET" || method === "HEAD") return error(405, "method not allowed");
 	if (!sameOrigin(request)) return error(403, "cross-origin request rejected");
 
 	if (a === "roll" && !id && method === "POST") return json(await stub(env, who).rollBonus(), noStore);
+
+	if (a === "rest" && !id && method === "POST") return fromResult(await stub(env, who).rest());
+
+	if (a === "step" && !id && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		return fromResult(await stub(env, who).step(body.dungeonId, body.floor));
+	}
+
+	if (a === "combat" && id === "round" && rest.length === 2 && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		return fromResult(await stub(env, who).combatRound(body));
+	}
 
 	if (a === "party" && !id && method === "PUT") {
 		const body = await readJson(request, MAX_BODY);

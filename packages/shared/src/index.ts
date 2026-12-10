@@ -10,3 +10,4 @@ export * from "./validate";
 export * from "./save";
 export * from "./editing";
 export * from "./rpg";
+export * from "./combat";

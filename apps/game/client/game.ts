@@ -1,9 +1,10 @@
 import {
 	hasAnyVisited, markVisited, moveForward, packVisited, reconcileSave, resolveArrival,
 	takeStairs, turnAround, turnLeft, turnRight,
-	type Character, type DungeonManifest, type Floor, type PlayerState,
+	type Character, type Combat, type DungeonManifest, type Roster, type Floor, type PlayerState,
 } from "@dungeon/shared";
 import * as api from "./api";
+import { CombatUI } from "./combat";
 import { drawMap } from "./mapview";
 import { FloorRenderer } from "./renderer";
 
@@ -38,7 +39,9 @@ export class Game {
 	private mode: "explore" | "map" = "explore";
 	private mapFloor = 0;
 	private saveTimer: number | undefined;
-	private locked = false; // during floor transitions
+	private locked = false; // during floor transitions and fights
+	private inCombat = false;
+	private combatUI = new CombatUI((r) => this.setRoster(r));
 
 	private renderer: FloorRenderer;
 	private $ = (id: string) => document.getElementById(id)!;
@@ -48,6 +51,8 @@ export class Game {
 		private view: HTMLCanvasElement,
 		private mapCanvas: HTMLCanvasElement,
 		private party: Character[] = [],
+		private resume: Combat | null = null,
+		private roster: Roster | null = null,
 	) {
 		this.renderer = new FloorRenderer(view);
 	}
@@ -74,12 +79,19 @@ export class Game {
 		document.addEventListener("visibilitychange", () => document.hidden && this.flushSave(true));
 		this.$("hud").hidden = false;
 		this.drawParty();
+		if (this.resume) void this.fight(this.resume);
 		requestAnimationFrame((t) => this.frame(t));
 	}
 
 	// ---- input -------------------------------------------------------------
 	private onKey(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
+		if (this.inCombat) return; // the fight screen owns the keyboard
+		if (e.code === "KeyQ" && this.mode === "explore" && !e.repeat) {
+			e.preventDefault();
+			this.leave();
+			return;
+		}
 		if (e.code === "KeyM") {
 			e.preventDefault();
 			if (!e.repeat) this.toggleMap();
@@ -166,11 +178,56 @@ export class Game {
 			this.renderer.setChestOpened(r.openChest);
 			this.toast("宝箱を回収した!");
 			this.saveNow();
+			void this.checkEncounter();
 		} else if (r.stairs) {
 			void this.changeFloor(r.stairs);
 		} else {
 			this.saveSoon();
+			void this.checkEncounter();
 		}
+	}
+
+	// ---- encounters --------------------------------------------------------
+	/** Every step forward is reported; the server alone decides whether monsters appear. */
+	private async checkEncounter() {
+		if (this.inCombat || this.party.length === 0) return;
+		const res = await api.step(this.manifest.id, this.player.floor);
+		if (res.ok && res.encounter && res.combat && !this.inCombat) await this.fight(res.combat);
+	}
+
+	private async fight(combat: Combat) {
+		if (this.inCombat) return;
+		this.inCombat = true;
+		this.locked = true;
+		this.queued = null;
+		try {
+			const roster = this.roster ?? (await api.getPlayer()).roster;
+			const end = await this.combatUI.run(combat, roster);
+			this.setRoster(end.roster);
+			if (end.outcome === "wipe") {
+				this.flushSave(true);
+				location.reload(); // back to the town, where the party was carried
+				return;
+			}
+		} finally {
+			this.inCombat = false;
+			this.locked = false;
+		}
+		this.saveSoon();
+	}
+
+	private setRoster(r: Roster) {
+		this.roster = r;
+		this.party = r.party.map((id) => r.characters.find((c) => c.id === id)).filter((c): c is Character => !!c);
+		this.drawParty();
+	}
+
+	/** Q: return to town (the free placeholder inn heals everyone there). */
+	private leave() {
+		if (this.locked || this.anim) return;
+		if (!window.confirm("街へ戻りますか?(進行状況は保存されます)")) return;
+		this.flushSave(true);
+		location.reload();
 	}
 
 	private async changeFloor(to: NonNullable<ReturnType<typeof resolveArrival>["stairs"]>) {
@@ -200,7 +257,7 @@ export class Game {
 				el.className = "pm";
 				const name = document.createElement("b");
 				name.textContent = c.name;
-				el.append(name, `Lv${c.level} HP ${c.hp}/${c.maxHp}`);
+				el.append(name, c.status === "dead" ? "戦闘不能" : `Lv${c.level} HP ${c.hp}/${c.maxHp}`);
 				return el;
 			}),
 		);

@@ -21,7 +21,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 export const describe = (c: Character) =>
-	`${c.name}  ${RACES[c.race].name}/${CLASSES[c.class].name}/${ALIGNMENT_NAMES[c.alignment]}  Lv${c.level}  HP ${c.hp}/${c.maxHp}`;
+	`${c.name}  ${RACES[c.race].name}/${CLASSES[c.class].name}/${ALIGNMENT_NAMES[c.alignment]}  Lv${c.level}  ${c.status === "dead" ? "戦闘不能" : `HP ${c.hp}/${c.maxHp}`}`;
 
 /** Town: training ground (create/rename/delete), tavern (party), and the way into a dungeon. */
 export class Town {
@@ -73,8 +73,18 @@ export class Town {
 			this.partyLine(),
 			h("button", { onclick: () => this.training() }, "訓練所(キャラクターの作成・管理)"),
 			h("button", { onclick: () => this.tavern() }, "酒場(パーティ編成)"),
+			h("button", { onclick: () => void this.rest() }, "宿屋で休む(無料・仮)"),
 			h("button", { onclick: () => this.dungeonList(), disabled: !ready }, ready ? "ダンジョンへ向かう" : "ダンジョンへ向かう(パーティが必要)"),
 		);
+	}
+
+	private async rest() {
+		const res = await api.rest();
+		if (res.ok) {
+			this.roster = res.roster;
+			this.message = "全員のHPが回復しました";
+		} else this.message = res.error;
+		this.home();
 	}
 
 	private dungeonList() {

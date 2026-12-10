@@ -60,7 +60,7 @@ export const isRaceId = (v: unknown): v is RaceId => typeof v === "string" && Ob
 export const isClassId = (v: unknown): v is ClassId => typeof v === "string" && Object.hasOwn(CLASSES, v);
 export const isAlignment = (v: unknown): v is Alignment => v === "good" || v === "neutral" || v === "evil";
 
-export type CharacterStatus = "ok";
+export type CharacterStatus = "ok" | "dead";
 
 export interface Character {
 	id: string;
@@ -252,4 +252,15 @@ export function isRoster(v: unknown): v is Roster {
 	if (typeof v !== "object" || v === null) return false;
 	const r = v as Roster;
 	return r.version === 1 && Array.isArray(r.characters) && Array.isArray(r.party);
+}
+
+export const MAX_LEVEL = 20;
+export const isAlive = (c: Character) => c.status === "ok" && c.hp > 0;
+
+/** Placeholder inn: restore everyone (revives the dead). Paid, graded resting arrives in phase 2-C. */
+export function restParty(roster: Roster): void {
+	for (const c of roster.characters) {
+		c.hp = c.maxHp;
+		c.status = "ok";
+	}
 }

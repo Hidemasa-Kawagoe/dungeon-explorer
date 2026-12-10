@@ -1,4 +1,6 @@
-import type { DungeonIndexEntry, DungeonManifest, Floor, PlayerSave, Roster } from "@dungeon/shared";
+import type {
+	Combat, CombatEvent, DungeonIndexEntry, DungeonManifest, Floor, Outcome as CombatOutcome, PlayerSave, Roster,
+} from "@dungeon/shared";
 
 async function get<T>(url: string): Promise<T> {
 	const res = await fetch(url);
@@ -47,11 +49,19 @@ async function send<T>(path: string, method: string, body?: unknown): Promise<Ou
 	}
 }
 
-export async function getRoster(): Promise<Roster> {
-	return (await get<{ roster: Roster }>("/api/player")).roster;
-}
+export const getPlayer = () => get<{ roster: Roster; combat: Combat | null }>("/api/player");
 export const rollBonus = () => send<{ bonus: number }>("/roll", "POST");
 export const createCharacter = (body: unknown) => send<{ roster: Roster }>("/characters", "POST", body);
 export const deleteCharacter = (id: string) => send<{ roster: Roster }>(`/characters/${id}`, "DELETE");
 export const renameCharacter = (id: string, name: string) => send<{ roster: Roster }>(`/characters/${id}`, "PATCH", { name });
 export const setParty = (ids: string[]) => send<{ roster: Roster }>("/party", "PUT", { ids });
+export const rest = () => send<{ roster: Roster }>("/rest", "POST", {});
+export const step = (dungeonId: string, floor: number) =>
+	send<{ encounter: boolean; combat: Combat | null }>("/step", "POST", { dungeonId, floor });
+export interface RoundReply {
+	combat: Combat | null;
+	outcome: CombatOutcome;
+	events: CombatEvent[];
+	roster: Roster;
+}
+export const combatRound = (body: unknown) => send<RoundReply>("/combat/round", "POST", body);

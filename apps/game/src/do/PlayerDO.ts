@@ -1,13 +1,18 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-	addCharacter, createCharacter, createRng, deleteCharacter, emptyRoster, isRoster, renameCharacter, rollBonus,
-	setParty, type Character, type CreateInput, type Roster,
+	ENCOUNTER_RATE, ID_PATTERN, addCharacter, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
+	isAlive, isRoster, parseRoundInput, renameCharacter, resolveRound, restParty, rollBonus, rollEncounterStep, setParty,
+	type Character, type Combat, type CombatEvent, type CreateInput, type Outcome, type Roster,
 } from "@dungeon/shared";
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 const ROSTER_KEY = "roster";
 const BONUS_KEY = "pendingBonus";
+const COMBAT_KEY = "combat";
+
+const BUSY = "戦闘中です";
+const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
 
 /**
  * One instance per player (named by the anonymous player id). Owns the roster and party.
@@ -24,8 +29,68 @@ export class PlayerDO extends DurableObject<Env> {
 		this.ctx.storage.kv.put(ROSTER_KEY, r);
 	}
 
+	private loadCombat(): Combat | null {
+		const c = this.ctx.storage.kv.get<Combat>(COMBAT_KEY);
+		return c && typeof c === "object" && Array.isArray(c.groups) ? c : null;
+	}
+
 	getRoster(): Roster {
 		return this.load();
+	}
+
+	/** Roster plus the fight in progress (if any), so a reload resumes it. */
+	getState(): { roster: Roster; combat: Combat | null } {
+		return { roster: this.load(), combat: this.loadCombat() };
+	}
+
+	/**
+	 * The player walked one step forward. Decides, on the server, whether a fight starts.
+	 * Idempotent while a fight is in progress (returns that fight).
+	 */
+	step(dungeonId: unknown, floor: unknown): Result<{ encounter: boolean; combat: Combat | null }> {
+		if (typeof dungeonId !== "string" || !ID_PATTERN.test(dungeonId)) return { ok: false, error: "dungeonId が不正です" };
+		if (!Number.isInteger(floor) || (floor as number) < 0 || (floor as number) > 19) return { ok: false, error: "floor が不正です" };
+		const existing = this.loadCombat();
+		if (existing) return { ok: true, encounter: true, combat: existing };
+		const roster = this.load();
+		const members = roster.party.map((id) => roster.characters.find((c) => c.id === id)).filter((c): c is Character => !!c);
+		if (!members.some(isAlive)) return { ok: true, encounter: false, combat: null };
+		const rng = createRng(randomSeed());
+		if (!rollEncounterStep(rng, ENCOUNTER_RATE)) return { ok: true, encounter: false, combat: null };
+		const combat = generateEncounter(dungeonId, floor as number, rng);
+		this.ctx.storage.kv.put(COMBAT_KEY, combat);
+		return { ok: true, encounter: true, combat };
+	}
+
+	/** Resolve one round of the fight in progress. */
+	combatRound(raw: unknown): Result<{
+		combat: Combat | null; outcome: Outcome; events: CombatEvent[]; roster: Roster; rewards?: { exp: number; gold: number };
+	}> {
+		const combat = this.loadCombat();
+		if (!combat) return { ok: false, error: "戦闘中ではありません" };
+		const input = parseRoundInput(raw);
+		if (typeof input === "string") return { ok: false, error: input };
+		const roster = this.load();
+		const members = roster.party.map((id) => roster.characters.find((c) => c.id === id)).filter((c): c is Character => !!c);
+		const r = resolveRound(combat, members, input);
+		// Write the updated characters back into the roster (formation order is unchanged).
+		for (const updated of r.party) {
+			const i = roster.characters.findIndex((c) => c.id === updated.id);
+			if (i >= 0) roster.characters[i] = updated;
+		}
+		this.save(roster);
+		if (r.combat) this.ctx.storage.kv.put(COMBAT_KEY, r.combat);
+		else this.ctx.storage.kv.delete(COMBAT_KEY);
+		return { ok: true, combat: r.combat, outcome: r.outcome, events: r.events, roster, ...(r.rewards ? { rewards: r.rewards } : {}) };
+	}
+
+	/** Free inn (placeholder until phase 2-C adds prices). Not available mid-fight. */
+	rest(): Result<{ roster: Roster }> {
+		if (this.loadCombat()) return { ok: false, error: BUSY };
+		const roster = this.load();
+		restParty(roster);
+		this.save(roster);
+		return { ok: true, roster };
 	}
 
 	/** Roll the bonus points for the next character. Re-rolling replaces the pending roll. */
@@ -49,6 +114,7 @@ export class PlayerDO extends DurableObject<Env> {
 	}
 
 	deleteCharacter(id: string): Result<{ roster: Roster }> {
+		if (this.loadCombat()) return { ok: false, error: BUSY };
 		const roster = this.load();
 		const err = deleteCharacter(roster, id);
 		if (err) return { ok: false, error: err };
@@ -65,6 +131,7 @@ export class PlayerDO extends DurableObject<Env> {
 	}
 
 	setParty(ids: unknown): Result<{ roster: Roster }> {
+		if (this.loadCombat()) return { ok: false, error: BUSY };
 		const roster = this.load();
 		const err = setParty(roster, ids);
 		if (err) return { ok: false, error: err };
