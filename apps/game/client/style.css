@@ -81,3 +81,4 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .camp-box .msg { color: #f0c27a; font-size: 13px; }
 .camp-box .note { font-size: 13px; opacity: .8; }
 .camp-box button.back { min-width: 120px; opacity: .85; }
+.code { font-family: ui-monospace, monospace; font-size: 20px; letter-spacing: .08em; text-align: center; color: #f0c27a; user-select: all; }

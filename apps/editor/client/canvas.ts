@@ -20,6 +20,8 @@ export function computeView(f: Floor, w: number, h: number): View {
 	return { size, ox: Math.floor((w - size * f.width) / 2), oy: Math.floor((h - size * f.height) / 2) };
 }
 
+const EVENT_GLYPH = { message: "文", damage: "罠", teleport: "転", pit: "穴", spinner: "回", boss: "魔" } as const;
+
 const C = {
 	void: "#0e0d14", voidGrid: "#1b1a26", floor: "#3a3758", open: "#4d4a72", wall: "#e0dcf5", chest: "#e0a83a",
 	up: "#e8a24a", down: "#4ab0e8", start: "#5cc88a", hover: "rgba(122,108,240,.55)",
@@ -52,6 +54,14 @@ export function draw(canvas: HTMLCanvasElement, d: Dungeon, fi: number, view: Vi
 			}
 			const t = getCell(f, x, y);
 			const cx = px + size / 2, cy = py + size / 2;
+			const ev = f.events?.[`${x},${y}`];
+			if (ev) {
+				g.fillStyle = ev.type === "boss" ? "#e86a6a" : ev.type === "message" ? "#9ad0f0" : "#c58af0";
+				g.font = `bold ${Math.floor(size * 0.5)}px system-ui`;
+				g.textAlign = "center";
+				g.textBaseline = "middle";
+				g.fillText(EVENT_GLYPH[ev.type], cx, cy);
+			}
 			if (t === CellType.CHEST) {
 				g.fillStyle = C.chest;
 				g.fillRect(cx - size * 0.24, cy - size * 0.17, size * 0.48, size * 0.34);

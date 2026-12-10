@@ -198,8 +198,67 @@ export class Game {
 			void this.changeFloor(r.stairs);
 		} else {
 			this.saveSoon();
-			void this.checkEncounter();
+			void this.afterStep();
 		}
+	}
+
+	// ---- cell events -------------------------------------------------------
+	/** A step onto a plain cell: a cell event takes the turn, otherwise a random fight may start. */
+	private async afterStep() {
+		const f = this.floors[this.player.floor]!;
+		const ev = f.events?.[`${this.player.x},${this.player.y}`];
+		if (!ev || this.inCombat || this.party.length === 0) return void this.checkEncounter();
+		const at = { ...this.player };
+		const res = await api.stepOnEvent(this.manifest.id, at.floor, at.x, at.y);
+		if (!res.ok) return void this.checkEncounter();
+		const o = res.outcome;
+		switch (o.kind) {
+			case "none":
+				return void this.checkEncounter();
+			case "message":
+				return this.toast(o.text, 4200);
+			case "spin": {
+				// turn on the spot to the new facing, taking the shortest way round
+				const target = -o.dir * (Math.PI / 2);
+				const turns = Math.round((this.cam.yaw - target) / (Math.PI * 2));
+				this.player = { ...this.player, dir: o.dir };
+				this.cam = { ...this.cam, yaw: target + turns * Math.PI * 2 };
+				this.toast("床が回転した!", 1800);
+				return this.saveSoon();
+			}
+			case "damage":
+				this.setRoster(o.roster);
+				this.toast(o.text, 3000);
+				if (o.wipe) return this.backToTown();
+				return;
+			case "move":
+				this.setRoster(o.roster);
+				this.toast(o.text, 3000);
+				if (o.wipe) return this.backToTown();
+				return void this.relocate(o.to);
+			case "boss":
+				if (o.text) this.toast(o.text, 2500);
+				return void this.fight(o.combat);
+		}
+	}
+
+	private backToTown() {
+		this.flushSave(true);
+		setTimeout(() => location.reload(), 1600); // let the message be read
+	}
+
+	private async relocate(to: { floor: number; x: number; y: number }) {
+		this.locked = true;
+		this.queued = null;
+		this.$("fade").classList.add("on");
+		await new Promise((r) => setTimeout(r, 260));
+		this.player = { floor: to.floor, x: to.x, y: to.y, dir: this.player.dir };
+		this.enterFloor(this.player.floor);
+		this.cam = { x: this.player.x, y: this.player.y, yaw: -this.player.dir * (Math.PI / 2) };
+		this.markHere();
+		this.saveNow();
+		this.$("fade").classList.remove("on");
+		this.locked = false;
 	}
 
 	// ---- encounters --------------------------------------------------------
@@ -322,12 +381,12 @@ export class Game {
 
 	// ---- UI + persistence --------------------------------------------------
 	private toastTimer: number | undefined;
-	private toast(msg: string) {
+	private toast(msg: string, ms = 1800) {
 		const el = this.$("toast");
 		el.textContent = msg;
 		el.hidden = false;
 		clearTimeout(this.toastTimer);
-		this.toastTimer = window.setTimeout(() => (el.hidden = true), 1800);
+		this.toastTimer = window.setTimeout(() => (el.hidden = true), ms);
 	}
 
 	private body(): api.SaveBody {

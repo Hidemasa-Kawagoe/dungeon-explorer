@@ -84,6 +84,7 @@ export class Town {
 			h("button", { onclick: () => this.inn() }, "宿屋(HP回復)"),
 			h("button", { onclick: () => this.shop() }, "商店(売買・装備)"),
 			h("button", { onclick: () => this.temple() }, "寺院(蘇生)"),
+			h("button", { class: "back", onclick: () => this.recovery() }, "引き継ぎコード"),
 			h("button", { onclick: () => this.dungeonList(), disabled: !ready }, ready ? "ダンジョンへ向かう" : "ダンジョンへ向かう(パーティが必要)"),
 		);
 	}
@@ -181,6 +182,34 @@ export class Town {
 			...(mine.some(Boolean) ? mine : [h("div", { class: "note" }, "何も持っていません。")]),
 			h("h3", {}, "商品"),
 			...goods,
+			h("button", { class: "back", onclick: () => this.home() }, "戻る"),
+		);
+	}
+
+	// ---- recovery code -----------------------------------------------------
+	private recovery() {
+		const out = h("div", { class: "code" });
+		const input = h("input", { placeholder: "XXXX-XXXX-XXXX-XXXX", maxLength: 24 });
+		this.render(
+			"引き継ぎコード",
+			h("div", { class: "note" }, "別のブラウザやスマホで続きを遊ぶためのコードです。コードを知っている人は誰でもこのデータを引き継げるので、他人に見せないでください。"),
+			h("button", {
+				onclick: async () => {
+					const res = await api.issueRecoveryCode();
+					out.textContent = res.ok ? res.code : res.error;
+					if (res.ok) out.append(h("div", { class: "note" }, "このコードは今だけ表示されます。控えてください。発行し直すと古いコードは使えなくなります。"));
+				},
+			}, "コードを発行する"),
+			out,
+			h("label", { class: "field" }, "コードで復元", input),
+			h("button", {
+				onclick: async () => {
+					if (!window.confirm("このブラウザのデータは、コードのデータに置き換わります。よろしいですか?")) return;
+					const res = await api.redeemRecoveryCode(input.value);
+					if (res.ok) location.reload();
+					else { this.message = res.error; this.recovery(); }
+				},
+			}, "復元する"),
 			h("button", { class: "back", onclick: () => this.home() }, "戻る"),
 		);
 	}

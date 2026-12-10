@@ -4,6 +4,7 @@ import {
 	DX, DY, canMove, createFloor, edgeCells, edgeRef, getCell, getEdgeByRef, inBounds, isPassableCell,
 	normalizeEdges, resizeFloor, setCell, setEdge, setEdgeByRef,
 } from "./floor";
+import { sanitizeEvents } from "./events";
 import { linkStairs } from "./stairs";
 import { CellType, EdgeType, type Dir, type Dungeon, type EdgeRef, type Floor } from "./types";
 
@@ -218,6 +219,7 @@ export function regenerateFloor(d: Dungeon, idx: number, seed: number, withStair
 	// drop old stairs (and their partners) first so no dangling links remain
 	for (const l of [...old.links]) removeStairs(d, idx, l.from.x, l.from.y);
 	const g = generateFloor({ index: idx, width: old.width, height: old.height, seed });
+	if (old.encounter) g.floor.encounter = old.encounter; // keep the floor's fight settings
 	d.floors[idx] = g.floor;
 	if (withStairs) {
 		const last = d.floors.length - 1;
@@ -283,6 +285,8 @@ export function sanitizeDungeon(d: Dungeon): void {
 			const tf = d.floors[l.to.floor];
 			if (tf) l.to.dir = arrivalDir(tf, l.to.x, l.to.y, l.to.dir);
 		}
+
+	sanitizeEvents(d);
 
 	const sp = d.startPoint;
 	const sf = d.floors[sp.floor];

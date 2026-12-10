@@ -53,6 +53,10 @@ export interface Floor {
 	links: StairLink[];
 	/** key "x,y" */
 	chests: Record<string, ChestInfo>;
+	/** Traps, teleporters, bosses... key "x,y". Absent on floors made before phase 2-E. */
+	events?: Record<string, import("./events").CellEvent>;
+	/** Random-encounter settings; absent = the built-in default table. */
+	encounter?: import("./events").EncounterConfig;
 }
 
 export interface Dungeon {

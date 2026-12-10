@@ -102,6 +102,7 @@ npm run deploy:game
 - 完了時に URL(`https://dungeon-editor.<サブドメイン>.workers.dev` など)が表示されます。
 - 初回のエディタのデプロイでは、Durable Object のマイグレーション(`DungeonEditorLock`、SQLite バックエンド)が適用されます。
 - Phase 2-A 以降は、ゲームの初回デプロイでも Durable Object のマイグレーション(`PlayerDO`、SQLite バックエンド)が適用されます。
+- Phase 2-E の引き継ぎコードは既存の KV `PLAYER_SAVE`(`recover:` / `recoverOf:` キー)を使うため、追加のバインディングは不要です。
 - この時点ではエディタは 403 を返します(`ACCESS_AUD` が空のため)。
 
 ## 5. エディタを Access で保護する

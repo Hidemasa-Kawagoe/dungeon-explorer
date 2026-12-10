@@ -1,4 +1,6 @@
-import { ID_PATTERN } from "@dungeon/shared";
+import { ID_PATTERN, eventKey, eventProblem, encounterProblem } from "@dungeon/shared";
+import { loadFloor } from "../dungeonData";
+import { issueCode, redeemCode } from "./recovery";
 import { error, json, readJson, sameOrigin } from "../http";
 import type { PlayerIdentity } from "../player";
 import type { Result } from "../do/PlayerDO";
@@ -27,6 +29,9 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
  * /api/player/cast                  POST   {casterId, spellId, targetId} heal/revive outside battle
  * /api/player/equip                 POST   {characterId, index} toggle equip
  * /api/player/step                  POST   {dungeonId, floor} one step taken; may start a fight
+ * /api/player/event                 POST   {dungeonId, floor, x, y} stepped on an event cell (server verifies it)
+ * /api/player/recovery/issue        POST   new recovery code (replaces the old one)
+ * /api/player/recovery/redeem       POST   {code} become that player (sets the cookie)
  * /api/player/combat/round          POST   {run?, actions?} resolve one round
  */
 export async function handlePlayer(request: Request, env: Env, who: PlayerIdentity, rest: string[]): Promise<Response> {
@@ -39,6 +44,11 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 	}
 	if (method === "GET" || method === "HEAD") return error(405, "method not allowed");
 	if (!sameOrigin(request)) return error(403, "cross-origin request rejected");
+
+	if (a === "recovery" && rest.length === 2 && method === "POST") {
+		if (id === "issue") return issueCode(env, who, request);
+		if (id === "redeem") return redeemCode(env, who, request);
+	}
 
 	if (a === "roll" && !id && method === "POST") return json(await stub(env, who).rollBonus(), noStore);
 
@@ -65,7 +75,24 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 		const body = await readJson(request, MAX_BODY);
 		if (body instanceof Response) return body;
 		if (!isObj(body)) return error(400, "body must be an object");
-		return fromResult(await stub(env, who).step(body.dungeonId, body.floor));
+		// The floor's own encounter settings come from the published data, never from the client.
+		const f = typeof body.dungeonId === "string" ? await loadFloor(env, body.dungeonId, Number(body.floor)) : null;
+		const cfg = f?.encounter && !encounterProblem(f.encounter) ? f.encounter : null;
+		return fromResult(await stub(env, who).step(body.dungeonId, body.floor, cfg));
+	}
+
+	if (a === "event" && !id && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		const { dungeonId, floor, x, y } = body;
+		if (typeof dungeonId !== "string" || !ID_PATTERN.test(dungeonId)) return error(400, "dungeonId が不正です");
+		if (![floor, x, y].every((n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 64)) return error(400, "座標が不正です");
+		// Only events that really exist in the published floor are applied.
+		const f = await loadFloor(env, dungeonId, floor as number);
+		const ev = f?.events?.[eventKey(x as number, y as number)];
+		if (!ev || eventProblem(ev)) return json({ ok: true, outcome: { kind: "none" } }, noStore);
+		return fromResult(await stub(env, who).applyEvent(dungeonId, floor as number, x as number, y as number, ev));
 	}
 
 	if (a === "combat" && id === "round" && rest.length === 2 && method === "POST") {

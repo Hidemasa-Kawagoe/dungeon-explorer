@@ -1,13 +1,14 @@
 import {
 	CellType, addFloor, getCell, hitTest, isEdgeEditable, openDirs, paintCell, placeStairs, regenerateFloor, removeFloor,
 	removeStairs, resizeDungeonFloor, sanitizeDungeon, setEdgeChecked, setStart, toggleEdge, validateDungeon, EdgeType,
-	fillRoom, isPassableCell, LIMITS, type Dir, type Dungeon,
+	fillRoom, isPassableCell, LIMITS, MONSTERS, EVENT_NAMES, EVENT_TYPES, MAX_TABLE_ENTRIES, MAX_ENCOUNTER_RATE, ENCOUNTER_RATE,
+	clearEvent, setEncounter, setEvent, eventKey, type CellEvent, type Dir, type Dungeon,
 } from "@dungeon/shared";
 import * as api from "./api";
 import { draw, computeView, type Overlay, type View } from "./canvas";
 import { h } from "./dom";
 
-type Tool = "floor" | "wall" | "room" | "chest" | "down" | "up" | "start" | "erase";
+type Tool = "floor" | "wall" | "room" | "chest" | "down" | "up" | "start" | "erase" | "event";
 const TOOLS: { id: Tool; label: string; key: string; hint: string }[] = [
 	{ id: "floor", label: "床", key: "1", hint: "セルをクリック/ドラッグして床を作る(周囲の壁は自動)" },
 	{ id: "wall", label: "壁", key: "2", hint: "セルの境界をクリックして壁⇄通路を切替。境界に沿ってドラッグで連続設定" },
@@ -16,6 +17,7 @@ const TOOLS: { id: Tool; label: string; key: string; hint: string }[] = [
 	{ id: "down", label: "階段 ▼ 下り", key: "5", hint: "クリックで置く(次の階に対の上り階段を自動作成)。もう一度クリックで撤去" },
 	{ id: "up", label: "階段 ▲ 上り", key: "6", hint: "クリックで置く(前の階に対の下り階段を自動作成)。もう一度クリックで撤去" },
 	{ id: "start", label: "スタート", key: "7", hint: "クリックで開始位置。同じセルを再クリックで向きを回転" },
+	{ id: "event", label: "イベント", key: "9", hint: "右の「イベント設定」で種類を選び、床のセルをクリックで配置。同じ内容のセルをもう一度クリックで撤去" },
 	{ id: "erase", label: "消しゴム", key: "8", hint: "セル → 消去(VOID)、境界 → 壁を取り除く" },
 ];
 
@@ -103,6 +105,8 @@ export class Editor {
 		const hIn = h("input", { type: "number", min: LIMITS.minSize, max: LIMITS.maxSize });
 		const seedIn = h("input", { type: "number", min: 0, value: String(Math.floor(Math.random() * 100000)) });
 		const stairsChk = h("input", { type: "checkbox", checked: true });
+		const evForm = h("div", { class: "evform" });
+		const encBox = h("div", { class: "evform" });
 		const msgs = h("div", { class: "msgs" });
 		const checks = h("div", { class: "msgs" });
 		const right = h(
@@ -115,6 +119,10 @@ export class Editor {
 			h("div", { class: "row" }, "シード", seedIn, h("button", { onClick: () => this.generate(Number(seedIn.value), stairsChk.checked) }, "この階を生成")),
 			h("label", { class: "row" }, stairsChk, "階段も配置"),
 			h("div", { class: "hint" }, "この階の内容を迷路で置き換えます(元に戻せます)。"),
+			h("h3", {}, "イベント設定"),
+			evForm,
+			h("h3", {}, "この階の敵出現"),
+			encBox,
 			h("h3", {}, "階の操作"),
 			h("div", { class: "row" }, h("button", { onClick: () => this.addFloor() }, "階を追加"), h("button", { class: "danger", onClick: () => this.deleteFloor() }, "この階を削除")),
 			h("h3", {}, "メッセージ"),
@@ -129,7 +137,7 @@ export class Editor {
 				h("div", { class: "main" }, left, center, right),
 			),
 		);
-		this.els = { name, status, undoBtn, redoBtn, saveBtn, pubBtn, unpubBtn, tabs, wIn, hIn, msgs, checks, hint, ...Object.fromEntries([...toolBtns].map(([k, v]) => [`tool-${k}`, v])) };
+		this.els = { evForm, encBox, name, status, undoBtn, redoBtn, saveBtn, pubBtn, unpubBtn, tabs, wIn, hIn, msgs, checks, hint, ...Object.fromEntries([...toolBtns].map(([k, v]) => [`tool-${k}`, v])) };
 
 		on(this.canvas, "mousedown", (e) => this.onDown(e));
 		on(window, "mousemove", (e) => this.onMove(e));
@@ -186,7 +194,104 @@ export class Editor {
 				? [h("div", { class: "okmsg" }, "問題ありません")]
 				: errs.slice(0, 10).map((m) => h("div", { class: "warnmsg" }, m)).concat(errs.length > 10 ? [h("div", { class: "hint" }, `ほか ${errs.length - 10} 件`)] : [])),
 		);
+		this.renderEventForm();
+		this.renderEncounter();
 		this.schedule();
+	}
+
+	// ---- event palette ------------------------------------------------------
+	private evType: CellEvent["type"] = "message";
+	private evVals = {
+		text: "", amount: 3, floor: 1, x: 0, y: 0,
+		boss: [{ monsterId: "orc", count: 2 }] as { monsterId: string; count: number }[],
+	};
+
+	private currentEvent(): CellEvent {
+		const v = this.evVals;
+		const to = { floor: v.floor - 1, x: v.x, y: v.y };
+		switch (this.evType) {
+			case "message": return { type: "message", text: v.text };
+			case "damage": return { type: "damage", amount: v.amount };
+			case "teleport": return { type: "teleport", to };
+			case "pit": return { type: "pit", to, amount: v.amount };
+			case "spinner": return { type: "spinner" };
+			case "boss": return { type: "boss", monsters: v.boss.map((m) => ({ ...m })), ...(v.text ? { text: v.text } : {}) };
+		}
+	}
+
+	private renderEventForm() {
+		if (this.tool !== "event") {
+			this.els.evForm!.replaceChildren(h("div", { class: "hint" }, "ツール「イベント」(9)を選ぶと設定できます。"));
+			return;
+		}
+		const v = this.evVals;
+		const num = (key: "amount" | "floor" | "x" | "y", min: number, max: number, label: string) =>
+			h("label", { class: "row" }, label, h("input", { type: "number", min, max, value: String(v[key]), onChange: (e: Event) => { v[key] = Number((e.target as HTMLInputElement).value); } }));
+		const type = h("select", { onChange: (e: Event) => { this.evType = (e.target as HTMLSelectElement).value as CellEvent["type"]; this.renderEventForm(); } },
+			...EVENT_TYPES.map((t) => h("option", { value: t, selected: t === this.evType }, EVENT_NAMES[t])));
+		const text = h("input", { type: "text", maxLength: 120, value: v.text, placeholder: this.evType === "boss" ? "戦闘前の一言(任意)" : "表示するメッセージ", onInput: (e: Event) => { v.text = (e.target as HTMLInputElement).value; } });
+		const rows: HTMLElement[] = [type];
+		if (this.evType === "message" || this.evType === "boss") rows.push(text);
+		if (this.evType === "damage" || this.evType === "pit") rows.push(num("amount", this.evType === "pit" ? 0 : 1, 30, "ダメージ(全員)"));
+		if (this.evType === "teleport" || this.evType === "pit") {
+			rows.push(num("floor", 1, this.d.floors.length, "行き先の階"), num("x", 0, 63, "X"), num("y", 0, 63, "Y"));
+			rows.push(h("div", { class: "hint" }, "行き先は通常の床にしてください(公開前チェックで確認されます)。"));
+		}
+		if (this.evType === "boss") {
+			v.boss.forEach((m, i) => rows.push(h("div", { class: "row" },
+				h("select", { onChange: (e: Event) => { m.monsterId = (e.target as HTMLSelectElement).value; } },
+					...Object.values(MONSTERS).map((d) => h("option", { value: d.id, selected: d.id === m.monsterId }, d.name))),
+				"×", h("input", { type: "number", min: 1, max: 9, value: String(m.count), onChange: (e: Event) => { m.count = Number((e.target as HTMLInputElement).value); } }),
+				v.boss.length > 1 && h("button", { onClick: () => { v.boss.splice(i, 1); this.renderEventForm(); } }, "−"),
+			)));
+			if (v.boss.length < 3) rows.push(h("button", { onClick: () => { v.boss.push({ monsterId: "slime", count: 1 }); this.renderEventForm(); } }, "グループを追加"));
+			rows.push(h("div", { class: "hint" }, "ボス戦はプレイヤーごとに一度だけ発生し、勝つと再発しません。"));
+		}
+		this.els.evForm!.replaceChildren(...rows);
+	}
+
+	private placeEvent(x: number, y: number): boolean {
+		const f = this.d.floors[this.fi]!;
+		const ev = this.currentEvent();
+		const cur = f.events?.[eventKey(x, y)];
+		if (cur && JSON.stringify(cur) === JSON.stringify(ev)) return clearEvent(this.d, this.fi, x, y);
+		const err = setEvent(this.d, this.fi, x, y, ev);
+		if (err) { this.msg(err, "err"); return false; }
+		return true;
+	}
+
+	// ---- encounter table ------------------------------------------------------
+	private renderEncounter() {
+		const f = this.d.floors[this.fi]!;
+		const cfg = f.encounter;
+		const apply = (next: typeof cfg | null) => this.edit(() => setEncounter(this.d, this.fi, next ?? null));
+		if (!cfg) {
+			this.els.encBox!.replaceChildren(
+				h("div", { class: "hint" }, `標準設定(階の深さに応じた敵、1歩あたり ${Math.round(ENCOUNTER_RATE * 100)}%)です。`),
+				h("button", { onClick: () => apply({ rate: ENCOUNTER_RATE, table: [{ monsterId: "slime", weight: 10 }] }) }, "この階だけ個別に設定"),
+			);
+			return;
+		}
+		const set = (fn: (c: NonNullable<typeof cfg>) => void) => { const c = structuredClone(cfg); fn(c); apply(c); };
+		const rate = h("input", { type: "number", min: 0, max: MAX_ENCOUNTER_RATE * 100, step: 1, value: String(Math.round(cfg.rate * 100)),
+			onChange: (e: Event) => set((c) => { c.rate = Math.max(0, Math.min(MAX_ENCOUNTER_RATE, Number((e.target as HTMLInputElement).value) / 100)); }) });
+		const items: (HTMLElement | false)[] = [
+			h("label", { class: "row" }, "1歩あたり", rate, "%"),
+			...cfg.table.map((en, i) => h("div", { class: "row" },
+				h("select", { onChange: (e: Event) => set((c) => { c.table[i]!.monsterId = (e.target as HTMLSelectElement).value; }) },
+					...Object.values(MONSTERS).map((d) => h("option", { value: d.id, selected: d.id === en.monsterId }, d.name))),
+				"重み", h("input", { type: "number", min: 1, max: 100, value: String(en.weight), onChange: (e: Event) => set((c) => { c.table[i]!.weight = Number((e.target as HTMLInputElement).value); }) }),
+				h("button", { onClick: () => set((c) => { c.table.splice(i, 1); }) }, "−"),
+			)),
+			cfg.table.length < MAX_TABLE_ENTRIES && h("button", { onClick: () => set((c) => {
+				const used = new Set(c.table.map((t) => t.monsterId));
+				const next = Object.keys(MONSTERS).find((id) => !used.has(id));
+				if (next) c.table.push({ monsterId: next, weight: 10 });
+			}) }, "敵を追加"),
+			cfg.table.length === 0 && h("div", { class: "warnmsg" }, "表が空なので、この階では戦闘が起きません。"),
+			h("button", { onClick: () => apply(null) }, "標準設定に戻す"),
+		];
+		this.els.encBox!.replaceChildren(...items.filter((n): n is HTMLElement => n !== false));
 	}
 
 	private msg(text: string, kind: "err" | "okmsg" | "warnmsg" = "okmsg", extra: string[] = []) {
@@ -309,10 +414,15 @@ export class Editor {
 				}
 				break;
 			case "erase":
-				if (t.type === "cell" && getCell(f, t.x, t.y) !== CellType.VOID) {
+				if (t.type === "cell" && f.events?.[eventKey(t.x, t.y)]) {
+					changed = clearEvent(this.d, fi, t.x, t.y); // first remove the event, then the cell on a second pass
+				} else if (t.type === "cell" && getCell(f, t.x, t.y) !== CellType.VOID) {
 					paintCell(this.d, fi, t.x, t.y, CellType.VOID);
 					changed = true;
 				} else if (t.type === "edge") changed = setEdgeChecked(f, t.ref, EdgeType.OPEN);
+				break;
+			case "event":
+				if (first && t.type === "cell") changed = this.placeEvent(t.x, t.y);
 				break;
 			case "chest":
 				if (first && t.type === "cell") {

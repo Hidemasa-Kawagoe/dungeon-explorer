@@ -156,6 +156,11 @@ export function resizeFloor(f: Floor, width: number, height: number): Floor {
 		const [cx, cy] = k.split(",").map(Number);
 		if (cx! < width && cy! < height) n.chests[k] = v;
 	}
+	for (const [k, v] of Object.entries(f.events ?? {})) {
+		const [ex, ey] = k.split(",").map(Number);
+		if (ex! < width && ey! < height) (n.events ??= {})[k] = v;
+	}
+	if (f.encounter) n.encounter = f.encounter;
 	return normalizeEdges(n);
 }
 

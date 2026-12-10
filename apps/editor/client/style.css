@@ -7,7 +7,7 @@ button:hover:not(:disabled) { background:#363256; }
 button:disabled { opacity:.45; cursor:default; }
 button.primary { background:var(--accent); border-color:var(--accent); }
 button.danger { border-color:var(--bad); color:var(--bad); }
-input[type=text], input[type=number] { background:#12111a; border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
+input[type=text], input[type=number], select { background:#12111a; border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
 input[type=number] { width:68px; }
 #app { height:100%; }
 .screen { height:100%; display:flex; flex-direction:column; }
@@ -42,3 +42,7 @@ th { color:var(--dim); font-weight:600; font-size:12px; }
 .card label { display:inline-flex; gap:6px; align-items:center; margin-right:12px; }
 .badge { font-size:11px; padding:2px 6px; border-radius:10px; background:#2a2740; }
 .badge.pub { background:#1f4a35; color:var(--ok); }
+.evform { display:flex; flex-direction:column; gap:6px; }
+.evform input[type=number] { width:64px; }
+.evform input[type=text], .evform select { width:100%; }
+select { color-scheme: dark; }

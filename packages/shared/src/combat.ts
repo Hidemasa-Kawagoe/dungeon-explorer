@@ -12,6 +12,7 @@ import {
 import { createRng } from "./rng";
 import { armorBonus, equippedWeapon, itemDef } from "./items";
 import { giveDrop } from "./services";
+import type { EncounterConfig } from "./events";
 import { growSlots, spellDef, spellProblem } from "./spells";
 
 export interface Dice {
@@ -90,6 +91,8 @@ export interface MonsterGroup {
 export interface Combat {
 	dungeonId: string;
 	floor: number;
+	/** Set for a fixed (boss) fight: the flag recorded when it is won. */
+	fixed?: string;
 	round: number;
 	groups: MonsterGroup[];
 	/** Armor class reduction granted to the whole party by blessings, for this fight. */
@@ -113,24 +116,41 @@ export function rollEncounterStep(rng: () => number, rate = ENCOUNTER_RATE): boo
 	return rng() < rate;
 }
 
-export function generateEncounter(dungeonId: string, floor: number, rng: () => number): Combat {
+/** Weighted table for a floor: the editor's config when present, else the built-in default. */
+export function encounterTableFor(floor: number, cfg?: EncounterConfig | null): [string, number][] {
+	return cfg ? cfg.table.map((e) => [e.monsterId, e.weight] as [string, number]) : (encounterTable(floor) as [string, number][]);
+}
+
+const makeGroup = (monsterId: string, count: number, rng: () => number): MonsterGroup => ({
+	monsterId,
+	members: Array.from({ length: count }, () => {
+		const hp = Math.max(1, roll(MONSTERS[monsterId]!.hp, rng));
+		return { hp, maxHp: hp };
+	}),
+});
+
+/** A set-piece fight (boss). Nobody is surprised, and winning it is remembered under `flag`. */
+export function generateFixedEncounter(
+	dungeonId: string, floor: number, flag: string, monsters: { monsterId: string; count: number }[], rng: () => number,
+): Combat {
+	return {
+		dungeonId, floor, fixed: flag, round: 0, surprise: null,
+		groups: monsters.map((m) => makeGroup(m.monsterId, m.count, rng)),
+		seed: Math.floor(rng() * 2 ** 32),
+	};
+}
+
+export function generateEncounter(dungeonId: string, floor: number, rng: () => number, table?: [string, number][]): Combat {
 	const r = rng();
 	const nGroups = r < 0.6 ? 1 : r < 0.9 ? 2 : 3;
 	const used = new Set<string>();
 	const groups: MonsterGroup[] = [];
 	for (let i = 0; i < nGroups; i++) {
-		const id = pickWeighted(encounterTable(floor) as [string, number][], rng, used);
+		const id = pickWeighted(table ?? (encounterTable(floor) as [string, number][]), rng, used);
 		if (!id) break;
 		used.add(id);
 		const def = MONSTERS[id]!;
-		const count = between(def.group[0], def.group[1], rng);
-		groups.push({
-			monsterId: id,
-			members: Array.from({ length: count }, () => {
-				const hp = Math.max(1, roll(def.hp, rng));
-				return { hp, maxHp: hp };
-			}),
-		});
+		groups.push(makeGroup(id, between(def.group[0], def.group[1], rng), rng));
 	}
 	const s = rng();
 	return {

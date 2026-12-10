@@ -1,6 +1,7 @@
 import { bfsDistances } from "./bfs";
 import { edgeCells, getCell, inBounds, isPassableCell } from "./floor";
 import { CellType, EdgeType, type Dungeon, type Floor } from "./types";
+import { floorExtrasShape, validateEventTargets, validateFloorEvents } from "./events";
 
 export const LIMITS = { minSize: 5, maxSize: 64, maxFloors: 20 } as const;
 
@@ -58,6 +59,7 @@ export function validateFloor(f: Floor, label = `floor ${f.index}`): string[] {
 			e.push(`${label}: link from (${l.from.x},${l.from.y}) is not on a stairs cell`);
 		}
 	}
+	e.push(...validateFloorEvents(f, label));
 	return e;
 }
 
@@ -90,6 +92,7 @@ export function validateDungeon(d: Dungeon, opts: ValidateOptions = {}): string[
 			}
 		}
 	}
+	e.push(...validateEventTargets(d));
 	if (e.length || !opts.forPublish) return e;
 
 	// Reachability across floors: BFS per floor from entry points, expanded via links.
@@ -161,6 +164,7 @@ export function validateDungeonShape(x: unknown): string[] {
 		const ch = g.chests;
 		if (typeof ch !== "object" || ch === null || Array.isArray(ch)) e.push(`floor ${i}: chests must be an object`);
 		else if (Object.values(ch).some((c) => typeof (c as any)?.id !== "string")) e.push(`floor ${i}: chest without id`);
+		for (const m of floorExtrasShape(g)) e.push(`floor ${i}: ${m}`);
 	});
 	return e;
 }

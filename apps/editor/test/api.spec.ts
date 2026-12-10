@@ -179,3 +179,28 @@ describe("publish flow", () => {
 		expect((await api("/api/dungeons/..%2Fx")).status).toBe(400);
 	});
 });
+
+describe("events and encounter settings", () => {
+	it("round-trips through save and publish; rejects bad ones", async () => {
+		const { id, revision } = await create();
+		const { dungeon } = await load(id);
+		dungeon.floors[0]!.events = { "2,2": { type: "message", text: "こんにちは" }, "3,3": { type: "teleport", to: { floor: 1, x: 2, y: 2 } } };
+		dungeon.floors[0]!.encounter = { rate: 0.2, table: [{ monsterId: "orc", weight: 5 }] };
+		const ok = await put(id, dungeon, revision);
+		expect(ok.status).toBe(200);
+		const { revision: r2 } = (await ok.json()) as { revision: number };
+		const back = (await load(id)).dungeon.floors[0]!;
+		expect(back.events!["2,2"]).toEqual({ type: "message", text: "こんにちは" });
+		expect(back.encounter!.rate).toBe(0.2);
+
+		const bad = structuredClone(dungeon);
+		bad.floors[0]!.events!["2,2"] = { type: "boss", monsters: [{ monsterId: "dragon", count: 1 }] } as never;
+		expect((await put(id, bad, r2)).status).toBe(400);
+		const bad2 = structuredClone(dungeon);
+		bad2.floors[0]!.encounter = { rate: 0.9, table: [] };
+		expect((await put(id, bad2, r2)).status).toBe(400);
+		const bad3 = structuredClone(dungeon);
+		bad3.floors[0]!.events!["3,3"] = { type: "teleport", to: { floor: 7, x: 0, y: 0 } };
+		expect((await put(id, bad3, r2)).status).toBe(422);
+	});
+});

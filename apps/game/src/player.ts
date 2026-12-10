@@ -19,10 +19,11 @@ export function identify(request: Request): PlayerIdentity {
 		}
 	}
 	const playerId = crypto.randomUUID();
-	return {
-		playerId,
-		setCookie: `${COOKIE}=${playerId}; Path=/; Max-Age=${ONE_YEAR}; HttpOnly; Secure; SameSite=Lax`,
-	};
+	return { playerId, setCookie: cookieFor(playerId) };
+}
+
+export function cookieFor(playerId: string): string {
+	return `${COOKIE}=${playerId}; Path=/; Max-Age=${ONE_YEAR}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 export function withIdentity(res: Response, who: PlayerIdentity): Response {

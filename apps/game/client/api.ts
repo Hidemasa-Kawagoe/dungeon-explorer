@@ -1,5 +1,5 @@
 import type {
-	Combat, CombatEvent, DungeonIndexEntry, DungeonManifest, Floor, Outcome as CombatOutcome, PlayerSave, Roster,
+	CellEvent, Combat, CombatEvent, Destination, DungeonIndexEntry, DungeonManifest, Floor, Outcome as CombatOutcome, PlayerSave, Roster,
 } from "@dungeon/shared";
 
 async function get<T>(url: string): Promise<T> {
@@ -72,3 +72,20 @@ export interface RoundReply {
 export const combatRound = (body: unknown) => send<RoundReply>("/combat/round", "POST", body);
 export const castSpell = (casterId: string, spellId: string, targetId: string) =>
 	send<{ roster: Roster; message: string }>("/cast", "POST", { casterId, spellId, targetId });
+
+// ---- cell events / recovery ----------------------------------------------------
+
+export type EventOutcome =
+	| { kind: "none" }
+	| { kind: "message"; text: string }
+	| { kind: "damage"; text: string; roster: Roster; wipe: boolean }
+	| { kind: "move"; to: Destination; text: string; roster: Roster; wipe: boolean }
+	| { kind: "spin"; dir: 0 | 1 | 2 | 3 }
+	| { kind: "boss"; combat: Combat; text: string };
+
+export const stepOnEvent = (dungeonId: string, floor: number, x: number, y: number) =>
+	send<{ outcome: EventOutcome }>("/event", "POST", { dungeonId, floor, x, y });
+
+export const issueRecoveryCode = () => send<{ code: string }>("/recovery/issue", "POST", {});
+export const redeemRecoveryCode = (code: string) => send<object>("/recovery/redeem", "POST", { code });
+export type { CellEvent };
