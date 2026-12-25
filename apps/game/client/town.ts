@@ -6,6 +6,7 @@ import {
 	type Alignment, type Character, type ClassId, type RaceId, type Roster, type Stats,
 } from "@dungeon/shared";
 import * as api from "./api";
+import type { CharacterSheet } from "./sheet";
 
 type Child = Node | string | null | false;
 
@@ -39,7 +40,16 @@ export class Town {
 		private roster: Roster,
 		private dungeons: { id: string; label: string }[],
 		private onEnter: (dungeonId: string) => void,
+		private sheet: CharacterSheet,
 	) {}
+
+	private detail(c: Character, ids = this.roster.characters.map((x) => x.id)) {
+		this.sheet.open(this.roster, ids, c.id);
+	}
+
+	private detailButton(c: Character) {
+		return h("button", { onclick: () => this.detail(c) }, "詳細");
+	}
 
 	show() {
 		this.home();
@@ -68,7 +78,7 @@ export class Town {
 		const { front, back } = formation(this.roster);
 		if (front.length === 0) return h("div", { class: "note" }, "パーティはまだ空です。まず訓練所でキャラクターを作り、酒場で仲間に加えましょう。");
 		const row = (label: string, cs: Character[]) =>
-			h("div", { class: "row-line" }, h("b", {}, label), ...cs.map((c) => h("span", { class: "chip" }, c.name)));
+			h("div", { class: "row-line" }, h("b", {}, label), ...cs.map((c) => h("button", { class: "chip", title: "詳細を見る", onclick: () => this.detail(c, this.roster.party) }, c.name)));
 		return h("div", { class: "party-line" }, row("前列", front), back.length ? row("後列", back) : null);
 	}
 
@@ -232,6 +242,7 @@ export class Town {
 				"div", { class: "char" },
 				h("div", { class: "char-name" }, describe(c), inParty ? h("span", { class: "tag" }, "パーティ") : null),
 				h("div", { class: "char-ops" },
+					this.detailButton(c),
 					h("button", { onclick: () => this.rename(c) }, "名前変更"),
 					h("button", { disabled: inParty, title: inParty ? "パーティから外してください" : "", onclick: () => this.remove(c) }, "削除"),
 				),
@@ -342,6 +353,7 @@ export class Town {
 			h("div", { class: "char" },
 				h("div", { class: "char-name" }, h("span", { class: "tag" }, i < FRONT_ROW_SIZE ? "前" : "後"), describe(c)),
 				h("div", { class: "char-ops" },
+					this.detailButton(c),
 					h("button", { disabled: i === 0, onclick: () => { const a = [...ids]; [a[i - 1], a[i]] = [a[i]!, a[i - 1]!]; void set(a); } }, "↑"),
 					h("button", { disabled: i === party.length - 1, onclick: () => { const a = [...ids]; [a[i + 1], a[i]] = [a[i]!, a[i + 1]!]; void set(a); } }, "↓"),
 					h("button", { onclick: () => void set(ids.filter((x) => x !== c.id)) }, "外す"),
@@ -350,6 +362,7 @@ export class Town {
 			h("div", { class: "char" },
 				h("div", { class: "char-name" }, describe(c), c.level >= 1 ? h("span", { class: "tag dim" }, `次のLvまで ${Math.max(0, expForLevel(c.class, c.level + 1) - c.exp)}`) : null),
 				h("div", { class: "char-ops" },
+					this.detailButton(c),
 					h("button", { disabled: party.length >= MAX_PARTY, onclick: () => void set([...ids, c.id]) }, "仲間にする"))));
 		this.render(
 			"酒場",

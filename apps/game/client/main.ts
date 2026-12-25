@@ -1,3 +1,4 @@
+import { CharacterSheet } from "./sheet";
 import { formation, type Combat, type Roster } from "@dungeon/shared";
 import * as api from "./api";
 import { Game } from "./game";
@@ -14,6 +15,8 @@ function note(text: string) {
 	body.append(p);
 }
 
+const sheet = new CharacterSheet();
+
 async function launch(id: string, roster: Roster, combat: Combat | null = null) {
 	note("ダンジョンを読み込み中…");
 	try {
@@ -26,6 +29,7 @@ async function launch(id: string, roster: Roster, combat: Combat | null = null) 
 			[...front, ...back],
 			combat,
 			roster,
+			sheet,
 		);
 		await game.start();
 		menu.classList.add("gone");
@@ -45,7 +49,7 @@ async function main() {
 		}
 		const dungeons = list.map((d) => ({ id: d.id, label: `${d.name}(${d.floors}階)` }));
 		// The Town object owns the latest roster; read it back when entering a dungeon.
-		const town: Town = new Town(body, roster, dungeons, (id) => void launch(id, town.currentRoster()));
+		const town: Town = new Town(body, roster, dungeons, (id) => void launch(id, town.currentRoster()), sheet);
 		town.show();
 	} catch (e) {
 		console.error(e);

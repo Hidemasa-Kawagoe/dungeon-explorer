@@ -222,6 +222,19 @@ const CLASS_TO_HIT: Record<ClassId, number> = { fighter: 2, thief: 1, priest: 1,
 const FISTS: Dice = { n: 1, d: 2 };
 export const attacksPerRound = (c: Character) => (c.class === "fighter" ? Math.min(3, 1 + Math.floor(c.level / 5)) : 1);
 export const BASE_AC = 10;
+
+/** What a character hits with: used by the fight itself and by the character sheet. */
+export function attackProfile(c: Character) {
+	const weapon = equippedWeapon(c.items);
+	return {
+		weapon,
+		dmg: weapon?.dmg ?? FISTS,
+		/** added to each damage roll */
+		bonus: strBonus(c.stats.str),
+		toHit: c.level + CLASS_TO_HIT[c.class] + strBonus(c.stats.str) + (weapon?.toHit ?? 0),
+		attacks: attacksPerRound(c),
+	};
+}
 /** A character's armor class: lower is better. */
 export const armorClass = (c: Character) => BASE_AC - armorBonus(c.items);
 const PARRY_AC = 2;
@@ -391,13 +404,12 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 				if (!t) break;
 				const def = MONSTERS[combat.groups[t.gi]!.monsterId]!;
 				const inst = combat.groups[t.gi]!.members[t.mi]!;
-				const weapon = equippedWeapon(c.items);
-				const toHit = c.level + CLASS_TO_HIT[c.class] + strBonus(c.stats.str) + (weapon?.toHit ?? 0);
+				const { toHit, dmg: dice, bonus } = attackProfile(c);
 				if (rng() >= hitChance(toHit, def.ac)) {
 					say("miss", `${c.name}の攻撃は${def.name}に外れた`);
 					continue;
 				}
-				const dmg = Math.max(1, roll(weapon?.dmg ?? FISTS, rng) + strBonus(c.stats.str));
+				const dmg = Math.max(1, roll(dice, rng) + bonus);
 				inst.hp -= dmg;
 				inst.asleep = 0;
 				say("hit", `${c.name}は${def.name}に${dmg}のダメージ`);

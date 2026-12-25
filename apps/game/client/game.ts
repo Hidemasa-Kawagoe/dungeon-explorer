@@ -7,6 +7,7 @@ import {
 } from "@dungeon/shared";
 import * as api from "./api";
 import { Camp } from "./camp";
+import type { CharacterSheet } from "./sheet";
 import { CombatUI } from "./combat";
 import { drawMap } from "./mapview";
 import { FloorRenderer } from "./renderer";
@@ -64,6 +65,7 @@ export class Game {
 		private party: Character[] = [],
 		private resume: Combat | null = null,
 		private roster: Roster | null = null,
+		private sheet: CharacterSheet | null = null,
 	) {
 		this.renderer = new FloorRenderer(view);
 	}
@@ -100,12 +102,17 @@ export class Game {
 	// ---- input -------------------------------------------------------------
 	private onKey(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
-		if (this.inCombat || this.campOpen || this.scenario.open) return; // the fight screen, party menu and story windows own the keyboard
+		if (this.inCombat || this.campOpen || this.scenario.open || this.sheet?.isOpen) return; // the fight screen, party menu and story windows own the keyboard
 		if (e.code === "KeyC" && this.mode === "explore" && !e.repeat && this.roster && !this.locked && !this.anim) {
 			e.preventDefault();
 			this.campOpen = true;
 			this.queued = null;
 			this.camp.open();
+			return;
+		}
+		if (e.code === "KeyI" && this.mode === "explore" && !e.repeat) {
+			e.preventDefault();
+			if (this.party[0]) this.showSheet(this.party[0].id);
 			return;
 		}
 		if (e.code === "KeyQ" && this.mode === "explore" && !e.repeat) {
@@ -259,6 +266,7 @@ export class Game {
 		const id = this.manifest.id;
 		const res = await api.startScenario(id, floor, x, y);
 		if (!res.ok || !res.scenario.started) return false;
+		this.sheet?.close();
 		const wasLocked = this.locked;
 		this.locked = true;
 		this.queued = null;
@@ -303,6 +311,7 @@ export class Game {
 	private async fight(combat: Combat) {
 		if (this.inCombat) return;
 		if (this.campOpen) this.camp.close();
+		this.sheet?.close();
 		this.inCombat = true;
 		this.locked = true;
 		this.queued = null;
@@ -357,12 +366,21 @@ export class Game {
 		this.$("floor-label").textContent = `${index + 1}F`;
 	}
 
+	/** Character details; only while standing still and exploring. */
+	private showSheet(id: string) {
+		if (!this.sheet || !this.roster || this.inCombat || this.campOpen || this.scenario.open || this.locked || this.anim) return;
+		this.queued = null;
+		this.sheet.open(this.roster, this.roster.party, id);
+	}
+
 	private drawParty() {
 		const bar = this.$("party");
 		bar.replaceChildren(
 			...this.party.map((c) => {
 				const el = document.createElement("div");
 				el.className = "pm";
+				el.title = "クリックで詳細";
+				el.addEventListener("click", () => this.showSheet(c.id));
 				const name = document.createElement("b");
 				name.textContent = c.name;
 				el.append(name, c.status === "dead" ? "戦闘不能" : c.status === "ashes" ? "灰" : `Lv${c.level} HP ${c.hp}/${c.maxHp}`);
