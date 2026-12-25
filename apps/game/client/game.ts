@@ -2,7 +2,7 @@ import { ScenarioPlayer } from "./scenario";
 import {
 	maxSlots,
 	hasAnyVisited, markVisited, moveForward, packVisited, reconcileSave, resolveArrival,
-	takeStairs, turnAround, turnLeft, turnRight,
+	entranceOf, isAtExit, takeStairs, turnAround, turnLeft, turnRight,
 	type Character, type Combat, type DungeonManifest, type Roster, type Floor, type PlayerState,
 } from "@dungeon/shared";
 import * as api from "./api";
@@ -44,6 +44,7 @@ export class Game {
 	private saveTimer: number | undefined;
 	private locked = false; // during floor transitions and fights
 	private inCombat = false;
+	private entrance!: PlayerState;
 	private scenario = new ScenarioPlayer(document.getElementById("scenario")!);
 	private campOpen = false;
 	private camp = new Camp(
@@ -74,8 +75,10 @@ export class Game {
 			api.getSave(m.id).catch(() => null),
 		]);
 		this.floors = floors;
-		const p = reconcileSave(save, { startPoint: m.startPoint, floors });
-		this.player = p.position;
+		this.entrance = entranceOf(floors[0]!, m.startPoint) ?? m.startPoint;
+		const p = reconcileSave(save, { startPoint: this.entrance, floors });
+		// coming in from town starts at the entrance; only a fight being resumed keeps the saved spot
+		this.player = this.resume ? p.position : { ...this.entrance };
 		this.visited = p.visited;
 		this.opened = p.openedChests;
 		this.inventory = p.inventory;
@@ -136,6 +139,7 @@ export class Game {
 	private begin(action: Action) {
 		const f = this.floors[this.player.floor]!;
 		const p = this.player;
+		if (action === "forward" && isAtExit(this.entrance, p)) return this.leave("地上へ出て街へ戻りますか?");
 		let next: PlayerState | null;
 		let ms = TURN_MS;
 		let dyaw = 0;
@@ -324,10 +328,11 @@ export class Game {
 		this.drawParty();
 	}
 
-	/** Q: return to town (the free placeholder inn heals everyone there). */
-	private leave() {
+	/** Back to town: through the entrance on 1F, or with Q. */
+	private leave(question = "街へ戻りますか?(進行状況は保存されます)") {
 		if (this.locked || this.anim) return;
-		if (!window.confirm("街へ戻りますか?(進行状況は保存されます)")) return;
+		this.queued = null;
+		if (!window.confirm(question)) return;
 		this.flushSave(true);
 		location.reload();
 	}
@@ -348,7 +353,7 @@ export class Game {
 	}
 
 	private enterFloor(index: number) {
-		this.renderer.setFloor(this.floors[index]!, this.opened);
+		this.renderer.setFloor(this.floors[index]!, this.opened, index === this.entrance.floor ? this.entrance : null);
 		this.$("floor-label").textContent = `${index + 1}F`;
 	}
 
@@ -404,7 +409,7 @@ export class Game {
 
 	private drawMapView() {
 		const f = this.floors[this.mapFloor]!;
-		drawMap(this.mapCanvas, { floor: f, visited: this.visited.get(f.index)! }, this.opened, this.player, `${f.index + 1}F`);
+		drawMap(this.mapCanvas, { floor: f, visited: this.visited.get(f.index)! }, this.opened, this.player, `${f.index + 1}F`, this.entrance);
 	}
 
 	// ---- UI + persistence --------------------------------------------------

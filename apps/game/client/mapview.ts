@@ -15,6 +15,7 @@ export function drawMap(
 	opened: ReadonlySet<string>,
 	player: PlayerState | null,
 	label: string,
+	entrance: PlayerState | null = null,
 ) {
 	const dpr = Math.min(window.devicePixelRatio, 2);
 	canvas.width = window.innerWidth * dpr;
@@ -73,6 +74,19 @@ export function drawMap(
 		}
 	}
 	g.stroke();
+
+	if (entrance && entrance.floor === f.index && isVisited(visited, f.width, f.height, entrance.x, entrance.y)) {
+		// the way out: a green bar on the outer side of the entrance cell
+		const out = (entrance.dir + 2) % 4;
+		const x0 = ox + entrance.x * size, y0 = oy + entrance.y * size;
+		const [ax, ay, bx, by] = [[0, 0, 1, 0], [1, 0, 1, 1], [0, 1, 1, 1], [0, 0, 0, 1]][out]!;
+		g.strokeStyle = "#5cc88a";
+		g.lineWidth = Math.max(4, size * 0.2);
+		g.beginPath();
+		g.moveTo(x0 + ax! * size, y0 + ay! * size);
+		g.lineTo(x0 + bx! * size, y0 + by! * size);
+		g.stroke();
+	}
 
 	if (player && player.floor === f.index) {
 		const cx = ox + player.x * size + size / 2, cy = oy + player.y * size + size / 2;

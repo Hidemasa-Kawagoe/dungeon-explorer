@@ -1,6 +1,6 @@
 import {
 	CellType, addFloor, getCell, hitTest, isEdgeEditable, openDirs, paintCell, placeStairs, regenerateFloor, removeFloor,
-	removeStairs, resizeDungeonFloor, sanitizeDungeon, setEdgeChecked, setStart, toggleEdge, validateDungeon, EdgeType,
+	removeStairs, resizeDungeonFloor, sanitizeDungeon, setEdgeChecked, setEntrance, entranceOf, toggleEdge, validateDungeon, EdgeType,
 	fillRoom, isPassableCell, LIMITS, MONSTERS, EVENT_NAMES, EVENT_TYPES, MAX_TABLE_ENTRIES, MAX_ENCOUNTER_RATE, ENCOUNTER_RATE,
 	clearEvent, setEncounter, setEvent, eventKey, validateScenario, runScene, runChoice, memoryEnv, flagUsage, type Pending, type Step, type CellEvent, type Dir, type Dungeon,
 } from "@dungeon/shared";
@@ -16,7 +16,7 @@ const TOOLS: { id: Tool; label: string; key: string; hint: string }[] = [
 	{ id: "chest", label: "宝箱", key: "4", hint: "セルをクリックで宝箱を置く/外す" },
 	{ id: "down", label: "階段 ▼ 下り", key: "5", hint: "クリックで置く(次の階に対の上り階段を自動作成)。もう一度クリックで撤去" },
 	{ id: "up", label: "階段 ▲ 上り", key: "6", hint: "クリックで置く(前の階に対の下り階段を自動作成)。もう一度クリックで撤去" },
-	{ id: "start", label: "スタート", key: "7", hint: "クリックで開始位置。同じセルを再クリックで向きを回転" },
+	{ id: "start", label: "出入り口", key: "7", hint: "1階の最外周のセルをクリックして、地上との出入り口(開始位置)を置く。角のセルは再クリックで扉の面を切替" },
 	{ id: "event", label: "イベント", key: "9", hint: "右の「イベント設定」で種類を選び、床のセルをクリックで配置。同じ内容のセルをもう一度クリックで撤去" },
 	{ id: "erase", label: "消しゴム", key: "8", hint: "セル → 消去(VOID)、境界 → 壁を取り除く" },
 ];
@@ -59,6 +59,15 @@ export class Editor {
 		this.revision = res.dungeon.revision;
 		this.published = res.publishedRevision;
 		this.build();
+		// drafts made before the entrance rule: move the start point to the outer wall
+		const first = this.d.floors[0];
+		const entrance = first ? entranceOf(first, this.d.startPoint) : null;
+		const sp = this.d.startPoint;
+		if (entrance && (entrance.floor !== sp.floor || entrance.x !== sp.x || entrance.y !== sp.y || entrance.dir !== sp.dir)) {
+			this.d.startPoint = entrance;
+			this.dirty = true;
+			this.msg("開始位置を1階の外周の出入り口に移しました。保存・公開すると反映されます", "warnmsg");
+		}
 		this.refresh();
 	}
 
@@ -466,11 +475,10 @@ export class Editor {
 				}
 				break;
 			case "start":
-				if (first && t.type === "cell" && isPassableCell(f, t.x, t.y)) {
-					const sp = this.d.startPoint;
-					const same = sp.floor === fi && sp.x === t.x && sp.y === t.y;
-					const dir = (same ? (sp.dir + 1) % 4 : (openDirs(f, t.x, t.y)[0] ?? sp.dir)) as Dir;
-					changed = setStart(this.d, fi, t.x, t.y, dir);
+				if (first && t.type === "cell") {
+					const err = setEntrance(this.d, fi, t.x, t.y);
+					if (err) this.msg(err, "err");
+					else changed = true;
 				}
 				break;
 		}

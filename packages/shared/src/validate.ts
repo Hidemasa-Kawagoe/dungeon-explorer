@@ -2,6 +2,7 @@ import { bfsDistances } from "./bfs";
 import { edgeCells, getCell, inBounds, isPassableCell } from "./floor";
 import { CellType, EdgeType, type Dungeon, type Floor } from "./types";
 import { validateScenario, utf8Length, SCN_LIMITS } from "./scenario";
+import { outerSides } from "./entrance";
 import { floorExtrasShape, validateEventTargets, validateFloorEvents } from "./events";
 
 export const LIMITS = { minSize: 5, maxSize: 64, maxFloors: 20 } as const;
@@ -96,6 +97,8 @@ export function validateDungeon(d: Dungeon, opts: ValidateOptions = {}): string[
 	e.push(...validateEventTargets(d));
 	e.push(...validateScenarioRefs(d));
 	if (e.length || !opts.forPublish) return e;
+
+	if (sp.floor !== 0 || outerSides(sf, sp.x, sp.y).length === 0) e.push("出入り口(開始位置)は1階の最外周に置いてください");
 
 	// Reachability across floors: BFS per floor from entry points, expanded via links.
 	const pending: { floor: number; x: number; y: number }[] = [{ floor: sp.floor, x: sp.x, y: sp.y }];

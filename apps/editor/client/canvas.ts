@@ -110,6 +110,14 @@ export function draw(canvas: HTMLCanvasElement, d: Dungeon, fi: number, view: Vi
 
 	if (d.startPoint.floor === fi) {
 		const s = d.startPoint;
+		// the door: the outer side behind the start direction
+		const [ax, ay, bx, by] = [[0, 0, 1, 0], [1, 0, 1, 1], [0, 1, 1, 1], [0, 0, 0, 1]][(s.dir + 2) % 4]!;
+		g.strokeStyle = C.start;
+		g.lineWidth = Math.max(5, size * 0.22);
+		g.beginPath();
+		g.moveTo(ox + (s.x + ax!) * size, oy + (s.y + ay!) * size);
+		g.lineTo(ox + (s.x + bx!) * size, oy + (s.y + by!) * size);
+		g.stroke();
 		g.save();
 		g.translate(ox + s.x * size + size / 2, oy + s.y * size + size / 2);
 		g.rotate((s.dir * Math.PI) / 2);

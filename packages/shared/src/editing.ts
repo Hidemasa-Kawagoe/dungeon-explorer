@@ -4,6 +4,7 @@ import {
 	DX, DY, canMove, createFloor, edgeCells, edgeRef, getCell, getEdgeByRef, inBounds, isPassableCell,
 	normalizeEdges, resizeFloor, setCell, setEdge, setEdgeByRef,
 } from "./floor";
+import { entranceOf } from "./entrance";
 import { sanitizeEvents } from "./events";
 import { linkStairs } from "./stairs";
 import { CellType, EdgeType, type Dir, type Dungeon, type EdgeRef, type Floor } from "./types";
@@ -289,18 +290,24 @@ export function sanitizeDungeon(d: Dungeon): void {
 
 	sanitizeEvents(d);
 
+	// the start point is the entrance: always on the outer wall of the first floor
+	const first = d.floors[0];
+	if (!first) return;
+	const entrance = entranceOf(first, d.startPoint);
+	if (entrance) {
+		d.startPoint = entrance;
+		return;
+	}
+	// no passable outer cell at all: keep a usable start point (publishing will be refused)
 	const sp = d.startPoint;
 	const sf = d.floors[sp.floor];
 	if (!sf || !isPassableCell(sf, sp.x, sp.y)) {
-		const f0 = d.floors[0];
-		if (f0) {
-			for (let y = 0; y < f0.height; y++)
-				for (let x = 0; x < f0.width; x++)
-					if (isPassableCell(f0, x, y)) {
-						d.startPoint = { floor: 0, x, y, dir: arrivalDir(f0, x, y) };
-						return;
-					}
-		}
+		for (let y = 0; y < first.height; y++)
+			for (let x = 0; x < first.width; x++)
+				if (isPassableCell(first, x, y)) {
+					d.startPoint = { floor: 0, x, y, dir: arrivalDir(first, x, y) };
+					return;
+				}
 	}
 }
 

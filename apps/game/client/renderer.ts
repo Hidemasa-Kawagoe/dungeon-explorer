@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CellType, EdgeType, edgeCells, getCell, isPassableCell, type Floor } from "@dungeon/shared";
+import { CellType, EdgeType, edgeCells, getCell, isPassableCell, type Floor, type PlayerState } from "@dungeon/shared";
 
 function stoneTexture(): THREE.CanvasTexture {
 	const c = document.createElement("canvas");
@@ -18,6 +18,28 @@ function stoneTexture(): THREE.CanvasTexture {
 	const t = new THREE.CanvasTexture(c);
 	t.colorSpace = THREE.SRGBColorSpace;
 	t.magFilter = THREE.NearestFilter;
+	return t;
+}
+
+function doorTexture(): THREE.CanvasTexture {
+	const c = document.createElement("canvas");
+	c.width = c.height = 128;
+	const g = c.getContext("2d")!;
+	g.fillStyle = "#4a3018";
+	g.fillRect(0, 0, 128, 128);
+	g.fillStyle = "#7a5228";
+	for (let i = 0; i < 4; i++) g.fillRect(8 + i * 29, 30, 25, 98);
+	g.fillStyle = "#fff2c0"; // daylight above the door
+	g.fillRect(8, 6, 112, 20);
+	g.fillStyle = "#3a2a10";
+	g.font = "bold 18px sans-serif";
+	g.textAlign = "center";
+	g.textBaseline = "middle";
+	g.fillText("地上への出口", 64, 17);
+	g.fillStyle = "#e0c060";
+	g.fillRect(92, 76, 9, 9);
+	const t = new THREE.CanvasTexture(c);
+	t.colorSpace = THREE.SRGBColorSpace;
 	return t;
 }
 
@@ -64,6 +86,7 @@ export class FloorRenderer {
 	private light = new THREE.PointLight(0xffd9a0, 1.6, 9, 2);
 	private group = new THREE.Group();
 	private chests = new Map<string, THREE.Mesh>();
+	private doorMat = new THREE.MeshBasicMaterial({ map: doorTexture(), side: THREE.DoubleSide });
 	private wallMat = new THREE.MeshLambertMaterial({ map: stoneTexture(), side: THREE.DoubleSide });
 	private floorMat = new THREE.MeshLambertMaterial({ map: flatTexture("#3a352f", "#34302a"), side: THREE.DoubleSide });
 	private ceilMat = new THREE.MeshLambertMaterial({ map: flatTexture("#262329", "#222025"), side: THREE.DoubleSide });
@@ -87,7 +110,7 @@ export class FloorRenderer {
 	}
 
 	/** Rebuild all geometry for a floor. */
-	setFloor(f: Floor, opened: ReadonlySet<string>) {
+	setFloor(f: Floor, opened: ReadonlySet<string>, entrance: PlayerState | null = null) {
 		for (const child of [...this.group.children]) {
 			this.group.remove(child);
 			(child as THREE.Mesh).geometry?.dispose();
@@ -121,6 +144,17 @@ export class FloorRenderer {
 			new THREE.Mesh(floors.build(), this.floorMat),
 			new THREE.Mesh(ceils.build(), this.ceilMat),
 		);
+		if (entrance) this.addDoor(entrance);
+	}
+
+	/** A door on the outer wall behind the arriving player, just inside the stone. */
+	private addDoor(e: PlayerState) {
+		const out = (e.dir + 2) % 4;
+		const door = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.82), this.doorMat);
+		const dx = [0, 1, 0, -1][out]!, dz = [-1, 0, 1, 0][out]!;
+		door.position.set(e.x + 0.5 + dx * 0.49, 0.41, e.y + 0.5 + dz * 0.49);
+		door.rotation.y = [0, -Math.PI / 2, Math.PI, Math.PI / 2][out]!;
+		this.group.add(door);
 	}
 
 	private addChest(floor: number, x: number, y: number, opened: boolean) {
