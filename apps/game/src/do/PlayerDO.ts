@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-	ENCOUNTER_RATE, ID_PATTERN, bossFlag, generateFixedEncounter, encounterTableFor, addCharacter, buyItem, castField, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
+	ENCOUNTER_RATE, ID_PATTERN, applyLoan, type LoanEntry, partyNameOf, setPartyName, debtOf, type ExpeditionRecord, bossFlag, generateFixedEncounter, encounterTableFor, addCharacter, buyItem, castField, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
 	isAlive, normalizeRoster, parseRoundInput, renameCharacter, resolveRound, reviveAtTemple, rollBonus, rollEncounterStep,
 	sellItem, setParty, stayAtInn, toggleEquip, canStart, runScene, runChoice, SCN_LIMITS,
 	type CellEvent, type Pending, type RunResult, type Scenario, type Step, type FlagEnv, type Character, type Combat, type Destination, type EncounterConfig, type CombatEvent, type CreateInput, type Outcome, type Roster,
@@ -29,13 +29,25 @@ const BONUS_KEY = "pendingBonus";
 const COMBAT_KEY = "combat";
 
 const BUSY = "戦闘中です";
+const ACTIVE_KEY = "expedition";
+/** The last record already copied to the shared board. */
+const PUBLISHED_KEY = "expPublished";
+const PUBLISH_BATCH = 100;
+const expKey = (seq: number) => `exp:${String(seq).padStart(12, "0")}`;
+/** Gold must not change behind the back of a running expedition, or its balance could be padded. */
+const AWAY = "探索中は利用できません";
+/** A party that is down in a dungeon right now. */
+interface Active { dungeonId: string; dungeonName: string; partyName: string; gold: number; deepest: number }
+const LOAN_PAGE = 50;
+/** Zero-padded so the storage keys sort in transaction order. */
+const loanKey = (seq: number) => `loan:${String(seq).padStart(12, "0")}`;
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
 
 /**
  * One instance per player (named by the anonymous player id). Owns the roster and party.
  *
- * Every method is synchronous and uses the synchronous KV storage API, so each call runs to
- * completion without interleaving with another request: no locking is needed.
+ * Apart from publishExpeditions, every method is synchronous and uses the synchronous KV storage
+ * API, so each call runs to completion without interleaving with another request: no locking is needed.
  */
 export class PlayerDO extends DurableObject<Env> {
 	private load(): Roster {
@@ -66,6 +78,7 @@ export class PlayerDO extends DurableObject<Env> {
 	step(dungeonId: unknown, floor: unknown, cfg: EncounterConfig | null = null): Result<{ encounter: boolean; combat: Combat | null }> {
 		if (typeof dungeonId !== "string" || !ID_PATTERN.test(dungeonId)) return { ok: false, error: "dungeonId が不正です" };
 		if (!Number.isInteger(floor) || (floor as number) < 0 || (floor as number) > 19) return { ok: false, error: "floor が不正です" };
+		this.reachFloor(dungeonId, floor as number);
 		const existing = this.loadCombat();
 		if (existing) return { ok: true, encounter: true, combat: existing };
 		const roster = this.load();
@@ -99,6 +112,7 @@ export class PlayerDO extends DurableObject<Env> {
 		if (r.outcome === "victory" && combat.fixed) this.markCleared(combat.dungeonId, combat.fixed);
 		if (r.outcome === "wipe") roster.gold = Math.floor(roster.gold / 2);
 		this.save(roster);
+		if (r.outcome === "wipe") this.endExpedition(roster, true);
 		if (r.combat) this.ctx.storage.kv.put(COMBAT_KEY, r.combat);
 		else this.ctx.storage.kv.delete(COMBAT_KEY);
 		return { ok: true, combat: r.combat, outcome: r.outcome, events: r.events, roster, ...(r.rewards ? { rewards: r.rewards } : {}) };
@@ -209,11 +223,13 @@ export class PlayerDO extends DurableObject<Env> {
 			case "damage": {
 				const r = hurt(ev.amount);
 				this.save(roster);
+				if (r.wipe) this.endExpedition(roster, true);
 				return { ok: true, outcome: { kind: "damage", text: r.text, roster, wipe: r.wipe } };
 			}
 			case "pit": {
 				const r = ev.amount > 0 ? hurt(ev.amount) : { text: "", wipe: false };
 				this.save(roster);
+				if (r.wipe) this.endExpedition(roster, true);
 				return { ok: true, outcome: { kind: "move", to: ev.to, text: `落とし穴だ! ${r.text}`.trim(), roster, wipe: r.wipe } };
 			}
 			case "scenario": // handled by /scenario/start, which re-checks the cell itself
@@ -229,8 +245,9 @@ export class PlayerDO extends DurableObject<Env> {
 	}
 
 	/** Run a town service on the roster; refused mid-fight. Saves only when the service succeeds. */
-	private service(fn: (roster: Roster) => string | null): Result<{ roster: Roster }> {
+	private service(fn: (roster: Roster) => string | null, townOnly = false): Result<{ roster: Roster }> {
 		if (this.loadCombat()) return { ok: false, error: BUSY };
+		if (townOnly && this.away()) return { ok: false, error: AWAY };
 		const roster = this.load();
 		const err = fn(roster);
 		if (err) return { ok: false, error: err };
@@ -238,17 +255,87 @@ export class PlayerDO extends DurableObject<Env> {
 		return { ok: true, roster };
 	}
 
+	private away() {
+		return this.ctx.storage.kv.get(ACTIVE_KEY) !== undefined;
+	}
+
 	stayAtInn(characterId: unknown, room: unknown) {
-		return this.service((r) => stayAtInn(r, characterId, room));
+		return this.service((r) => stayAtInn(r, characterId, room), true);
 	}
 	buyItem(characterId: unknown, itemId: unknown) {
-		return this.service((r) => buyItem(r, characterId, itemId));
+		return this.service((r) => buyItem(r, characterId, itemId), true);
 	}
 	sellItem(characterId: unknown, index: unknown) {
-		return this.service((r) => sellItem(r, characterId, index));
+		return this.service((r) => sellItem(r, characterId, index), true);
 	}
 	toggleEquip(characterId: unknown, index: unknown) {
 		return this.service((r) => toggleEquip(r, characterId, index));
+	}
+
+	setPartyName(name: unknown) {
+		return this.service((r) => setPartyName(r, name));
+	}
+
+	/** The party goes into a dungeon (the Worker has checked that it exists). */
+	startExpedition(dungeonId: string, dungeonName: string): Result {
+		const roster = this.load();
+		if (!roster.party.some((id) => roster.characters.some((c) => c.id === id && isAlive(c)))) return { ok: false, error: "動けるパーティがいません" };
+		this.endExpedition(roster); // one that never reported back
+		const active: Active = { dungeonId, dungeonName, partyName: partyNameOf(roster), gold: roster.gold, deepest: 0 };
+		this.ctx.storage.kv.put(ACTIVE_KEY, active);
+		return { ok: true };
+	}
+
+	/** The party is back in town. Does nothing when nobody is out, or while a fight is unfinished. */
+	returnExpedition(): { ok: true } {
+		if (!this.loadCombat()) this.endExpedition(this.load());
+		return { ok: true };
+	}
+
+	private endExpedition(roster: Roster, wiped = false) {
+		const a = this.ctx.storage.kv.get<Active>(ACTIVE_KEY);
+		if (!a) return;
+		const seq = (this.ctx.storage.kv.get<number>("expSeq") ?? 0) + 1;
+		const record: ExpeditionRecord = { seq, partyName: a.partyName, dungeonName: a.dungeonName, deepest: a.deepest, balance: roster.gold - a.gold, debt: debtOf(roster), wiped, at: Date.now() };
+		this.ctx.storage.kv.put(expKey(seq), record);
+		this.ctx.storage.kv.put("expSeq", seq);
+		this.ctx.storage.kv.delete(ACTIVE_KEY);
+	}
+
+	private reachFloor(dungeonId: string, floor: number) {
+		const a = this.ctx.storage.kv.get<Active>(ACTIVE_KEY);
+		if (a && a.dungeonId === dungeonId && floor > a.deepest) this.ctx.storage.kv.put(ACTIVE_KEY, { ...a, deepest: floor });
+	}
+
+	/**
+	 * Copy the records not yet on the shared board. The board ignores duplicates and the cursor moves
+	 * only after it has answered, so a failure is simply retried next time.
+	 */
+	async publishExpeditions(playerId: string): Promise<void> {
+		const done = this.ctx.storage.kv.get<number>(PUBLISHED_KEY) ?? 0;
+		const records = [...this.ctx.storage.kv.list<ExpeditionRecord>({ prefix: "exp:", startAfter: expKey(done), limit: PUBLISH_BATCH })]
+			.map(([, r]) => ({ ...r, debt: r.debt ?? null }));
+		if (records.length === 0) return;
+		await this.env.LEADERBOARD.getByName("global").add(playerId, records);
+		this.ctx.storage.kv.put(PUBLISHED_KEY, Math.max(done, records.at(-1)!.seq));
+	}
+
+	/** Borrow from or repay the town lender. Every transaction is stored under its own key. */
+	loan(kind: unknown, amount: unknown): Result<{ roster: Roster; entry: LoanEntry }> {
+		if (this.loadCombat()) return { ok: false, error: BUSY };
+		if (this.away()) return { ok: false, error: AWAY };
+		const roster = this.load();
+		const entry = applyLoan(roster, kind, amount, Date.now());
+		if (typeof entry === "string") return { ok: false, error: entry };
+		this.ctx.storage.kv.put(loanKey(entry.seq), entry);
+		this.save(roster);
+		return { ok: true, roster, entry };
+	}
+
+	/** Newest first; `before` (a seq) pages further back. */
+	loanHistory(before: number | null): { entries: LoanEntry[]; more: boolean } {
+		const rows = [...this.ctx.storage.kv.list<LoanEntry>({ prefix: "loan:", reverse: true, limit: LOAN_PAGE + 1, ...(before ? { end: loanKey(before) } : {}) })];
+		return { entries: rows.slice(0, LOAN_PAGE).map(([, e]) => e), more: rows.length > LOAN_PAGE };
 	}
 
 	/** Cast a heal/revive spell from the party menu (the dice are rolled here). */
@@ -264,6 +351,7 @@ export class PlayerDO extends DurableObject<Env> {
 	/** Temple revival: the dice are rolled here, on the server. */
 	revive(characterId: unknown): Result<{ roster: Roster; outcome: "revived" | "ashes" | "lost"; message: string }> {
 		if (this.loadCombat()) return { ok: false, error: BUSY };
+		if (this.away()) return { ok: false, error: AWAY };
 		const roster = this.load();
 		const res = reviveAtTemple(roster, characterId, createRng(randomSeed()));
 		if (!res.ok) return res;

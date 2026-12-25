@@ -32,6 +32,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 }
 
 export { PlayerDO } from "./do/PlayerDO";
+export { Leaderboard } from "./do/Leaderboard";
 
 export default {
 	async fetch(request, env): Promise<Response> {

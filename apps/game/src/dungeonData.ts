@@ -10,7 +10,7 @@ const manifests = new Map<string, { at: number; value: DungeonManifest | null }>
 const floors = new Map<string, Floor>();
 const scenarios = new Map<string, Scenario | null>();
 
-async function loadManifest(env: Env, id: string): Promise<DungeonManifest | null> {
+export async function loadManifest(env: Env, id: string): Promise<DungeonManifest | null> {
 	const hit = manifests.get(id);
 	if (hit && Date.now() - hit.at < MANIFEST_TTL_MS) return hit.value;
 	const obj = await env.PUBLISHED.get(`dungeons/${id}/manifest.json`).catch(() => null);

@@ -22,6 +22,10 @@ async function launch(id: string, roster: Roster, combat: Combat | null = null) 
 	try {
 		const manifest = await api.getManifest(id);
 		const { front, back } = formation(roster);
+		if (!combat) {
+			const res = await api.startExpedition(id);
+			if (!res.ok) return note(res.error);
+		}
 		const game = new Game(
 			manifest,
 			document.getElementById("view") as HTMLCanvasElement,
@@ -47,6 +51,7 @@ async function main() {
 			await launch(combat.dungeonId, roster, combat);
 			return;
 		}
+		await api.returnExpedition(); // showing the town means any party that was out is back
 		const dungeons = list.map((d) => ({ id: d.id, label: `${d.name}(${d.floors}階)` }));
 		// The Town object owns the latest roster; read it back when entering a dungeon.
 		const town: Town = new Town(body, roster, dungeons, (id) => void launch(id, town.currentRoster()), sheet);

@@ -1,6 +1,5 @@
 import type { Step,
-	CellEvent, Combat, CombatEvent, Destination, DungeonIndexEntry, DungeonManifest, Floor, Outcome as CombatOutcome, PlayerSave, Roster,
-} from "@dungeon/shared";
+	CellEvent, Combat, CombatEvent, Destination, DungeonIndexEntry, DungeonManifest, Floor, Outcome as CombatOutcome, PlayerSave, Roster, LoanEntry, LoanKind, Rankings } from "@dungeon/shared";
 
 async function get<T>(url: string): Promise<T> {
 	const res = await fetch(url);
@@ -55,6 +54,13 @@ export const createCharacter = (body: unknown) => send<{ roster: Roster }>("/cha
 export const deleteCharacter = (id: string) => send<{ roster: Roster }>(`/characters/${id}`, "DELETE");
 export const renameCharacter = (id: string, name: string) => send<{ roster: Roster }>(`/characters/${id}`, "PATCH", { name });
 export const setParty = (ids: string[]) => send<{ roster: Roster }>("/party", "PUT", { ids });
+export const setPartyName = (name: string) => send<{ roster: Roster }>("/party-name", "POST", { name });
+export const startExpedition = (dungeonId: string) => send<object>("/expedition/start", "POST", { dungeonId });
+export const returnExpedition = () => send<object>("/expedition/return", "POST");
+export const getExpeditions = () => get<Rankings>("/api/player/expedition");
+export const loan = (kind: LoanKind, amount: number) => send<{ roster: Roster }>("/loan", "POST", { kind, amount });
+export const loanHistory = (before?: number) =>
+	get<{ entries: LoanEntry[]; more: boolean }>(`/api/player/loan${before ? `?before=${before}` : ""}`);
 export const stayAtInn = (characterId: string, room: string) => send<{ roster: Roster }>("/inn", "POST", { characterId, room });
 export const revive = (characterId: string) =>
 	send<{ roster: Roster; outcome: "revived" | "ashes" | "lost"; message: string }>("/temple", "POST", { characterId });

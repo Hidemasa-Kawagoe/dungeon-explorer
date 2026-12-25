@@ -17,3 +17,5 @@ export * from "./spells";
 export * from "./events";
 export * from "./scenario";
 export * from "./entrance";
+export * from "./loan";
+export * from "./expedition";

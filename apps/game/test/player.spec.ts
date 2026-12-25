@@ -336,3 +336,28 @@ describe("spells over the API", () => {
 		expect(body.roster.characters[0]!.sp[0]).toBe(1);
 	});
 });
+
+describe("loans", () => {
+	type Loan = { entries: { seq: number; kind: string; amount: number }[]; more: boolean };
+
+	it("lends any amount, records the history and takes repayments", async () => {
+		const c = client();
+		const res = await c.call("/loan", "POST", { kind: "borrow", amount: 5_000_000 });
+		expect(((await res.json()) as { roster: Roster }).roster).toMatchObject({ gold: 5_000_200, loan: { borrowed: 5_000_000, repaid: 0, count: 1 } });
+		expect((await c.call("/loan", "POST", { kind: "repay", amount: 1000 })).status).toBe(200);
+		expect((await c.call("/loan", "POST", { kind: "repay", amount: 9_000_000 })).status).toBe(400);
+		expect((await c.call("/loan", "POST", { kind: "borrow", amount: -1 })).status).toBe(400);
+		const h = (await (await c.call("/loan")).json()) as Loan;
+		expect(h.entries.map((e) => [e.seq, e.kind, e.amount])).toEqual([[2, "repay", 1000], [1, "borrow", 5_000_000]]);
+		expect(h.more).toBe(false);
+	});
+
+	it("pages back through a long history", async () => {
+		const c = client();
+		for (let i = 1; i <= 52; i++) await c.call("/loan", "POST", { kind: "borrow", amount: i });
+		const first = (await (await c.call("/loan")).json()) as Loan;
+		expect([first.entries.length, first.entries[0]!.seq, first.more]).toEqual([50, 52, true]);
+		const rest = (await (await c.call(`/loan?before=${first.entries.at(-1)!.seq}`)).json()) as Loan;
+		expect([rest.entries.map((e) => e.seq), rest.more]).toEqual([[2, 1], false]);
+	});
+});

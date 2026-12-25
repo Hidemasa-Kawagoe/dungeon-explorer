@@ -89,6 +89,10 @@ export interface Roster {
 	characters: Character[];
 	/** Character ids in formation order: the first FRONT_ROW_SIZE are the front row. */
 	party: string[];
+	/** One of PARTY_NAMES; absent until chosen. */
+	partyName?: string;
+	/** Running totals of the town loans; absent until the first one. */
+	loan?: { borrowed: number; repaid: number; count: number };
 }
 
 export const emptyRoster = (): Roster => ({ version: 2, gold: START_GOLD, characters: [], party: [] });

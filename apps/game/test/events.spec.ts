@@ -194,3 +194,57 @@ describe("recovery codes", () => {
 		expect((await c.call("/recovery/issue", "GET")).status).toBe(405);
 	});
 });
+
+describe("expeditions", () => {
+	type Records = { latest: any[]; deepest: any[]; richest: any[] };
+	// the board is shared by every test player: pick out the caller's own rows
+	const mine = async (c: C) => (await records(c)).latest.filter((e) => e.mine);
+	const records = async (c: C) => (await (await c.call("/expedition")).json()) as Records;
+	const go = (c: C, dungeonId: string) => c.call("/expedition/start", "POST", { dungeonId });
+
+	it("records the party name, deepest floor and balance on return", async () => {
+		await publish("ex1", (d) => { setEncounter(d, 0, { rate: 0, table: [] }); setEncounter(d, 1, { rate: 0, table: [] }); });
+		const c = client();
+		expect((await go(c, "ex1")).status).toBe(400); // no party yet
+		await party(c);
+		expect((await c.call("/party-name", "POST", { name: "勝手な名前" })).status).toBe(400);
+		expect((await c.call("/party-name", "POST", { name: "銀の灯火" })).status).toBe(200);
+		expect((await go(c, "missing")).status).toBe(400);
+		expect((await go(c, "ex1")).status).toBe(200);
+		const res = await c.call("/step", "POST", { dungeonId: "ex1", floor: 1 });
+		expect(res.status).toBe(200);
+		await c.call("/expedition/return", "POST");
+		await c.call("/expedition/return", "POST"); // a second call records nothing
+		const own = await mine(c);
+		expect(own).toHaveLength(1);
+		expect(own[0]).toMatchObject({ partyName: "銀の灯火", dungeonName: "ex1", deepest: 1, balance: 0, debt: 0, wiped: false });
+		expect(await mine(c)).toHaveLength(1); // publishing again adds nothing
+	});
+
+	it("records a wiped party with its loss", async () => {
+		await publish("ex2", (d) => put(d, 5, 5, { type: "damage", amount: 30 }));
+		const c = client();
+		await party(c);
+		await go(c, "ex2");
+		await stepOn(c, "ex2", 0, 5, 5);
+		expect((await mine(c))[0]).toMatchObject({ partyName: "名もなき一行", wiped: true, balance: -100 });
+	});
+
+	it("shows other players' parties with their debt, ranked, without identifying them", async () => {
+		await publish("ex3", (d) => { setEncounter(d, 0, { rate: 0, table: [] }); put(d, 5, 5, { type: "damage", amount: 30 }); });
+		const rich = client(), other = client();
+		await party(rich);
+		await rich.call("/loan", "POST", { kind: "borrow", amount: 7000 });
+		await go(rich, "ex3");
+		// no town business while the party is out
+		expect((await rich.call("/loan", "POST", { kind: "borrow", amount: 1 })).status).toBe(400);
+		await rich.call("/expedition/return", "POST");
+		await records(rich); // loading the board is what publishes
+		const seen = (await records(other)).latest.find((e) => e.dungeonName === "ex3");
+		expect(seen).toMatchObject({ debt: 7000, balance: 0, mine: false });
+		expect(Object.keys(seen).sort()).toEqual(["at", "balance", "debt", "deepest", "dungeonName", "mine", "partyName", "wiped"]);
+		const r = await records(other);
+		expect(r.richest.map((e) => e.balance)).toEqual(r.richest.map((e) => e.balance).sort((a, b) => b - a));
+		expect(r.deepest.map((e) => e.deepest)).toEqual(r.deepest.map((e) => e.deepest).sort((a, b) => b - a));
+	});
+});

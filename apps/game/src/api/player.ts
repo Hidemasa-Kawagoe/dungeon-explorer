@@ -1,5 +1,5 @@
 import { ID_PATTERN, eventKey, eventProblem, encounterProblem } from "@dungeon/shared";
-import { loadFloor, loadScenario } from "../dungeonData";
+import { loadFloor, loadManifest, loadScenario } from "../dungeonData";
 import { issueCode, redeemCode } from "./recovery";
 import { error, json, readJson, sameOrigin } from "../http";
 import type { PlayerIdentity } from "../player";
@@ -18,6 +18,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 
 /**
  * /api/player                       GET    roster + party
+ * /api/player/loan                  GET    ?before=seq history | POST {kind: "borrow"|"repay", amount}
+ * /api/player/party-name            POST   {name} one of the preset names
+ * /api/player/expedition            GET    every player's returned parties (latest / deepest / richest)
+ * /api/player/expedition/start      POST   {dungeonId} the party goes in
+ * /api/player/expedition/return     POST   the party is back in town
  * /api/player/roll                  POST   roll bonus points for the next character
  * /api/player/characters            POST   create (uses the pending roll)
  * /api/player/characters/:id        DELETE | PATCH {name}
@@ -44,6 +49,14 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 		if (method !== "GET") return error(405, "method not allowed");
 		return json(await stub(env, who).getState(), noStore); // { roster, combat }
 	}
+	if (a === "loan" && !id && method === "GET") {
+		const before = Number(new URL(request.url).searchParams.get("before"));
+		return json(await stub(env, who).loanHistory(Number.isSafeInteger(before) && before > 0 ? before : null), noStore);
+	}
+	if (a === "expedition" && !id && method === "GET") {
+		await stub(env, who).publishExpeditions(who.playerId).catch((e) => console.error("publish failed", e));
+		return json(await env.LEADERBOARD.getByName("global").rankings(who.playerId), noStore);
+	}
 	if (method === "GET" || method === "HEAD") return error(405, "method not allowed");
 	if (!sameOrigin(request)) return error(403, "cross-origin request rejected");
 
@@ -63,6 +76,26 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 		if (a === "cast") return fromResult(await p.cast(body.casterId, body.spellId, body.targetId));
 		if (a === "temple") return fromResult(await p.revive(body.characterId));
 		return fromResult(await p.toggleEquip(body.characterId, body.index));
+	}
+
+	if (a === "expedition" && id === "return" && rest.length === 2 && method === "POST") return json(await stub(env, who).returnExpedition(), noStore);
+	if (((a === "expedition" && id === "start" && rest.length === 2) || (a === "party-name" && !id)) && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		if (a === "party-name") return fromResult(await stub(env, who).setPartyName(body.name));
+		const { dungeonId } = body;
+		if (typeof dungeonId !== "string" || !ID_PATTERN.test(dungeonId)) return error(400, "dungeonId が不正です");
+		const m = await loadManifest(env, dungeonId); // the name in the record comes from the published data
+		if (!m) return error(400, "ダンジョンが見つかりません");
+		return fromResult(await stub(env, who).startExpedition(dungeonId, m.name));
+	}
+
+	if (a === "loan" && !id && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		return fromResult(await stub(env, who).loan(body.kind, body.amount));
 	}
 
 	if (a === "shop" && (id === "buy" || id === "sell") && rest.length === 2 && method === "POST") {

@@ -2,8 +2,8 @@ import {
 	ITEMS, ROOMS, SLOT_NAMES, armorBonus, canUse, innCost, itemDef, reviveChance, reviveCost, sellPrice, BASE_AC,
 	type ItemDef, type Room,
 	ALIGNMENT_NAMES, CLASSES, FRONT_ROW_SIZE, MAX_PARTY, NAME_MAX, RACES, STAT_KEYS, STAT_NAMES, MAX_STAT,
-	applyAllocation, canEnterDungeon, eligibleClasses, expForLevel, formation,
-	type Alignment, type Character, type ClassId, type RaceId, type Roster, type Stats,
+	applyAllocation, canEnterDungeon, partyNameOf, PARTY_NAMES, type RankedExpedition, type Rankings, debtOf, loanTotals, netWorth, eligibleClasses, expForLevel, formation,
+	type Alignment, type Character, type LoanEntry, type LoanKind, type ClassId, type RaceId, type Roster, type Stats,
 } from "@dungeon/shared";
 import * as api from "./api";
 import type { CharacterSheet } from "./sheet";
@@ -26,6 +26,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
 export const describe = (c: Character) =>
 	`${c.name}  ${RACES[c.race].name}/${CLASSES[c.class].name}/${ALIGNMENT_NAMES[c.alignment]}  Lv${c.level}  ${STATUS_TEXT[c.status] ?? `HP ${c.hp}/${c.maxHp}`}`;
 
+const gold = (n: number) => `${n.toLocaleString("ja-JP")}G`;
 const STATUS_TEXT: Partial<Record<Character["status"], string>> = { dead: "戦闘不能", ashes: "灰" };
 const itemInfo = (d: ItemDef) =>
 	d.dmg ? `${d.dmg.n}d${d.dmg.d}${d.dmg.plus ? `+${d.dmg.plus}` : ""}${d.toHit ? ` 命中+${d.toHit}` : ""}` : `AC-${d.ac ?? 0}`;
@@ -88,19 +89,63 @@ export class Town {
 		this.render(
 			"街",
 			this.goldLine(),
+			this.partyNameField(),
 			this.partyLine(),
 			h("button", { onclick: () => this.training() }, "訓練所(キャラクターの作成・管理)"),
 			h("button", { onclick: () => this.tavern() }, "酒場(パーティ編成)"),
 			h("button", { onclick: () => this.inn() }, "宿屋(HP回復)"),
 			h("button", { onclick: () => this.shop() }, "商店(売買・装備)"),
 			h("button", { onclick: () => this.temple() }, "寺院(蘇生)"),
+			h("button", { onclick: () => void this.lender() }, "融資所(借入・返済)"),
 			h("button", { class: "back", onclick: () => this.recovery() }, "引き継ぎコード"),
 			h("button", { onclick: () => this.dungeonList(), disabled: !ready }, ready ? "ダンジョンへ向かう" : "ダンジョンへ向かう(パーティが必要)"),
+			this.recordBoard(),
 		);
 	}
 
+	private partyNameField() {
+		const current = partyNameOf(this.roster);
+		return h("label", { class: "field" }, "パーティ名",
+			h("select", {
+				onchange: async (e: Event) => this.apply(await api.setPartyName((e.target as HTMLSelectElement).value), () => this.home()),
+			},
+				this.roster.partyName ? null : h("option", { value: "", selected: true, disabled: true }, current),
+				...PARTY_NAMES.map((n) => h("option", { value: n, selected: n === current }, n))));
+	}
+
+	// ---- records of returned parties ----------------------------------------
+	private records: Rankings | null = null;
+	private recordView: keyof Rankings = "latest";
+
+	/** Filled in once the records arrive; switching tabs redraws only this box. */
+	private recordBoard() {
+		const box = h("div", { class: "records" });
+		const tabs: [keyof Rankings, string][] = [["latest", "最新"], ["deepest", "到達階層順"], ["richest", "収支順"]];
+		const row = (e: RankedExpedition, i: number) =>
+			h("div", { class: "char loan-entry" },
+				h("div", { class: "char-name" }, `${this.recordView === "latest" ? "" : `${i + 1}. `}${e.partyName}`, e.mine ? h("span", { class: "tag" }, "自分") : null, e.wiped ? h("span", { class: "tag" }, "全滅") : null),
+				h("div", { class: "record-line" },
+					h("span", {}, `到達 ${e.deepest + 1}F`),
+					h("b", { class: e.balance < 0 ? "minus" : "" }, `収支 ${e.balance > 0 ? "+" : ""}${gold(e.balance)}`),
+					h("span", {}, `借入 ${e.debt === null ? "—" : gold(e.debt)}`),
+					h("span", { class: "note" }, `${e.dungeonName} ・ ${new Date(e.at).toLocaleString("ja-JP")}`)));
+		const draw = () => {
+			const list = this.records?.[this.recordView];
+			box.replaceChildren(
+				h("h3", {}, "帰還したパーティ(全プレイヤー)"),
+				h("div", { class: "record-tabs" }, ...tabs.map(([key, label]) =>
+					h("button", { class: key === this.recordView ? "on" : "", onclick: () => { this.recordView = key; draw(); } }, label))),
+				...(list === undefined ? [h("div", { class: "note" }, "読み込み中…")]
+					: list.length ? list.map(row) : [h("div", { class: "note" }, "まだ帰還した記録はありません。")]));
+		};
+		draw();
+		if (!this.records) api.getExpeditions().then((r) => { this.records = r; draw(); }, () => box.append(h("div", { class: "msg" }, "記録を読み込めませんでした")));
+		return box;
+	}
+
 	private goldLine() {
-		return h("div", { class: "gold" }, `所持金 ${this.roster.gold}G`);
+		const debt = debtOf(this.roster);
+		return h("div", { class: "gold" }, `所持金 ${gold(this.roster.gold)}${debt > 0 ? `(借入残高 ${gold(debt)})` : ""}`);
 	}
 
 	private async act<T extends { roster: Roster }>(p: Promise<api.Outcome<T>>, redraw: () => void, ok?: (r: T) => string) {
@@ -151,6 +196,63 @@ export class Town {
 		this.render(
 			"寺院", this.goldLine(),
 			...(rows.length ? rows : [h("div", { class: "note" }, "蘇生が必要なキャラクターはいません。")]),
+			h("button", { class: "back", onclick: () => this.home() }, "戻る"),
+		);
+	}
+
+	// ---- lender ------------------------------------------------------------
+	private loanAmount = "";
+
+	private async lender(older?: { entries: LoanEntry[]; more: boolean }) {
+		let history = older;
+		try {
+			history ??= await api.loanHistory();
+		} catch {
+			this.message = "履歴を読み込めませんでした";
+		}
+		const t = loanTotals(this.roster);
+		const debt = debtOf(this.roster);
+		const net = netWorth(this.roster);
+		const input = h("input", {
+			type: "number", min: "1", step: "1", inputMode: "numeric", value: this.loanAmount, placeholder: "金額",
+			oninput: () => { this.loanAmount = input.value; },
+		});
+		const trade = async (kind: LoanKind, amount: number) => {
+			const res = await api.loan(kind, amount);
+			if (res.ok) {
+				this.roster = res.roster;
+				this.loanAmount = "";
+				this.message = kind === "borrow" ? `${gold(amount)} を借りた` : `${gold(amount)} を返済した`;
+			} else this.message = res.error;
+			await this.lender();
+		};
+		const repayAll = Math.min(debt, this.roster.gold);
+		const more = history?.more ? h("button", {
+			onclick: async () => {
+				const page = await api.loanHistory(history!.entries.at(-1)!.seq);
+				await this.lender({ entries: [...history!.entries, ...page.entries], more: page.more });
+			},
+		}, "さらに古い履歴を表示") : null;
+		const line = (label: string, value: string, cls = "") => h("div", { class: "ledger-line" }, h("span", {}, label), h("b", { class: cls }, value));
+		this.render(
+			"融資所",
+			h("div", { class: "ledger" },
+				line("所持金", gold(this.roster.gold)),
+				line("借入残高", gold(debt)),
+				line("収支(所持金 − 借入残高)", `${net > 0 ? "+" : ""}${gold(net)}`, net < 0 ? "minus" : ""),
+				line("借入総額 / 返済総額", `${gold(t.borrowed)} / ${gold(t.repaid)}`)),
+			h("div", { class: "note" }, "融資額に上限はありません。利息はかかりません。"),
+			h("label", { class: "field" }, "金額", input),
+			h("button", { onclick: () => void trade("borrow", Number(input.value)) }, "借りる"),
+			h("button", { disabled: debt === 0, onclick: () => void trade("repay", Number(input.value)) }, "返済する"),
+			h("button", { disabled: repayAll === 0, onclick: () => void trade("repay", repayAll) }, repayAll < debt ? `返せるだけ返済(${gold(repayAll)})` : `全額返済(${gold(repayAll)})`),
+			h("h3", {}, `履歴(${t.count}件)`),
+			...(history?.entries.length
+				? history.entries.map((e) => h("div", { class: "char loan-entry" },
+					h("div", { class: "char-name" }, `${e.kind === "borrow" ? "借入 +" : "返済 −"}${gold(e.amount)}`, h("span", { class: "tag dim" }, new Date(e.at).toLocaleString("ja-JP"))),
+					h("div", { class: "note" }, `所持金 ${gold(e.gold)} / 借入残高 ${gold(e.debt)}`)))
+				: [h("div", { class: "note" }, "取引はまだありません。")]),
+			more,
 			h("button", { class: "back", onclick: () => this.home() }, "戻る"),
 		);
 	}
