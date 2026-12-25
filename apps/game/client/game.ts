@@ -11,6 +11,7 @@ import type { CharacterSheet } from "./sheet";
 import { CombatUI } from "./combat";
 import { drawMap, drawMiniMap } from "./mapview";
 import { FloorRenderer } from "./renderer";
+import { buildTouchControls, type TouchCommand } from "./touch";
 
 type Action = "forward" | "left" | "right" | "back";
 
@@ -102,6 +103,8 @@ export class Game {
 		document.addEventListener("visibilitychange", () => document.hidden && this.flushSave(true));
 		this.$("hud").hidden = false;
 		this.$("minimap").hidden = false;
+		buildTouchControls(this.$("touch"), (c) => this.onTouch(c));
+		this.$("touch").hidden = false;
 		this.drawParty();
 		if (this.resume) void this.fight(this.resume);
 		else void this.playScenario(this.player.floor);
@@ -109,19 +112,22 @@ export class Game {
 	}
 
 	// ---- input -------------------------------------------------------------
+	/** The fight screen, party menu and story windows take all input while they are open. */
+	private get windowOpen() {
+		return this.inCombat || this.campOpen || this.scenario.open || !!this.sheet?.isOpen;
+	}
+
 	private onKey(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
-		if (this.inCombat || this.campOpen || this.scenario.open || this.sheet?.isOpen) return; // the fight screen, party menu and story windows own the keyboard
-		if (e.code === "KeyC" && this.mode === "explore" && !e.repeat && this.roster && !this.locked && !this.anim) {
+		if (this.windowOpen) return;
+		if (e.code === "KeyC" && this.mode === "explore" && !e.repeat) {
 			e.preventDefault();
-			this.campOpen = true;
-			this.queued = null;
-			this.camp.open();
+			this.openCamp();
 			return;
 		}
 		if (e.code === "KeyI" && this.mode === "explore" && !e.repeat) {
 			e.preventDefault();
-			if (this.party[0]) this.showSheet(this.party[0].id);
+			this.openSheet();
 			return;
 		}
 		if (e.code === "KeyQ" && this.mode === "explore" && !e.repeat) {
@@ -144,9 +150,37 @@ export class Game {
 		const action = MOVE_KEYS[e.code] ?? null;
 		if (!action) return;
 		e.preventDefault();
-		if (this.locked) return;
+		this.move(action);
+	}
+
+	private onTouch(command: TouchCommand) {
+		if (this.windowOpen) return;
+		switch (command) {
+			case "map": return this.toggleMap();
+			case "floorUp": return this.shiftMapFloor(-1);
+			case "floorDown": return this.shiftMapFloor(1);
+			case "camp": return this.openCamp();
+			case "sheet": return this.openSheet();
+			case "leave": return this.leave();
+			default: return this.move(command);
+		}
+	}
+
+	private move(action: Action) {
+		if (this.locked || this.mode !== "explore") return;
 		if (this.anim) this.queued = action;
 		else this.begin(action);
+	}
+
+	private openCamp() {
+		if (!this.roster || this.locked || this.anim) return;
+		this.campOpen = true;
+		this.queued = null;
+		this.camp.open();
+	}
+
+	private openSheet() {
+		if (this.party[0]) this.showSheet(this.party[0].id);
 	}
 
 	// ---- movement ----------------------------------------------------------
@@ -426,6 +460,7 @@ export class Game {
 			this.$("hud").hidden = true;
 			this.$("minimap").hidden = true;
 			this.$("party").hidden = true;
+			this.$("touch").classList.add("map");
 			this.drawMapView();
 		} else {
 			this.mode = "explore";
@@ -434,6 +469,7 @@ export class Game {
 			this.$("hud").hidden = false;
 			this.$("minimap").hidden = false;
 			this.$("party").hidden = this.party.length === 0;
+			this.$("touch").classList.remove("map");
 			this.queued = null;
 		}
 	}

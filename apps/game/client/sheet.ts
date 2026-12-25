@@ -1,3 +1,4 @@
+import { keyHint } from "./touch";
 import {
 	ALIGNMENT_NAMES, CLASSES, FRONT_ROW_SIZE, MAX_ITEMS, MAX_LEVEL, RACES, SLOT_NAMES, STAT_KEYS, STAT_NAMES,
 	armorClass, attackProfile, expForLevel, itemDef, knownSpells, maxSlots, slotsLeft,
@@ -114,7 +115,7 @@ export class CharacterSheet {
 		const spells = this.spells(c);
 		if (spells) box.append(el("h3", "", "呪文"), spells);
 
-		box.append(this.button("閉じる (Esc)", () => this.close()));
+		box.append(this.button(`閉じる${keyHint("Esc")}`, () => this.close()));
 		this.root.replaceChildren(box);
 	}
 

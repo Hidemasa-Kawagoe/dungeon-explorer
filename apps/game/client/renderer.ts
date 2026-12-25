@@ -79,10 +79,18 @@ class QuadBuilder {
 	}
 }
 
+const BASE_VFOV = 70, MAX_VFOV = 90, MIN_HFOV = 65;
+
+/** Tall screens get a wider vertical angle, so that side passages stay in sight. */
+function verticalFov(aspect: number) {
+	const wanted = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(MIN_HFOV / 2)) / aspect));
+	return Math.min(MAX_VFOV, Math.max(BASE_VFOV, wanted));
+}
+
 export class FloorRenderer {
 	private renderer: THREE.WebGLRenderer;
 	private scene = new THREE.Scene();
-	private camera = new THREE.PerspectiveCamera(70, 1, 0.05, 50);
+	private camera = new THREE.PerspectiveCamera(BASE_VFOV, 1, 0.05, 50);
 	private light = new THREE.PointLight(0xffd9a0, 1.6, 9, 2);
 	private group = new THREE.Group();
 	private chests = new Map<string, THREE.Mesh>();
@@ -98,14 +106,17 @@ export class FloorRenderer {
 		this.scene.fog = new THREE.FogExp2(0x000000, 0.22);
 		this.scene.add(new THREE.AmbientLight(0x404050, 0.6), this.light, this.group);
 		this.camera.rotation.order = "YXZ";
-		window.addEventListener("resize", () => this.resize());
+		// the canvas does not always fill the window: touch layouts leave room for the buttons
+		new ResizeObserver(() => this.resize()).observe(canvas);
 		this.resize();
 	}
 
 	resize() {
-		const w = window.innerWidth, h = window.innerHeight;
+		const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+		if (!w || !h) return; // hidden behind the map screen
 		this.renderer.setSize(w, h, false);
 		this.camera.aspect = w / h;
+		this.camera.fov = verticalFov(w / h);
 		this.camera.updateProjectionMatrix();
 	}
 

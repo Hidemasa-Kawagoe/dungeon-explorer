@@ -138,3 +138,44 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 #menu .record-tabs button.on { border-color: #c9a24b; color: #f0c27a; }
 .record-line { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
 .record-line b.minus { color: #ff7a7a; }
+
+/* ---- touch controls (no keyboard) ---- */
+#touch { display: none; }
+body.touch { touch-action: manipulation; --safe-b: env(safe-area-inset-bottom, 0px); --pad-h: calc(188px + var(--safe-b)); --party-h: 144px; }
+body.touch #touch { display: block; position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+#touch > div { position: absolute; gap: 6px; }
+#touch button { pointer-events: auto; min-width: 0; min-height: 44px; font-size: 15px; color: #e8e0d0; background: rgba(29, 26, 38, .9); border: 1px solid #5b4f7a; border-radius: 8px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+#touch button:active { background: #3a3160; border-color: #c9a24b; }
+.t-moves { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 56px); grid-template-areas: ". forward ." "left back right"; }
+#touch .t-moves button { font-size: 22px; }
+.t-forward { grid-area: forward; } .t-left { grid-area: left; } .t-back { grid-area: back; } .t-right { grid-area: right; }
+.t-menus, .t-map-menus { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.t-map-menus { left: 8px; right: 8px; bottom: calc(10px + var(--safe-b)); max-width: 420px; margin: 0 auto; }
+#touch .t-map-menus, #touch.map .t-moves, #touch.map .t-menus { display: none; }
+#touch.map .t-map-menus { display: grid; }
+body.touch #help .keys { display: none; }
+body.touch #hud { top: calc(10px + env(safe-area-inset-top, 0px)); }
+body.touch #minimap { top: calc(10px + env(safe-area-inset-top, 0px)); }
+
+@media (orientation: portrait) {
+	/* view on top, party and buttons below */
+	body.touch #view { bottom: auto; height: calc(100dvh - var(--pad-h) - var(--party-h)); }
+	body.touch .t-moves { left: 8px; right: 8px; bottom: calc(58px + var(--safe-b)); max-width: 360px; margin: 0 auto; }
+	body.touch .t-menus { left: 8px; right: 8px; bottom: calc(8px + var(--safe-b)); max-width: 420px; margin: 0 auto; }
+	body.touch:has(#combat[hidden]) #party { bottom: var(--pad-h); height: var(--party-h); box-sizing: border-box; align-content: center; overflow: hidden; background: none; }
+	body.touch #party .pm { flex: 0 1 calc(33.333% - 4px); min-width: 0; box-sizing: border-box; font-size: 11px; }
+	body.touch #toast { bottom: calc(var(--pad-h) + var(--party-h) + 8px); width: max-content; max-width: 90vw; box-sizing: border-box; }
+}
+
+@media (orientation: landscape) {
+	/* buttons over the view: menus under the left thumb, movement under the right */
+	body.touch .t-moves { width: 192px; right: calc(8px + env(safe-area-inset-right, 0px)); bottom: calc(8px + var(--safe-b)); }
+	body.touch .t-menus { grid-auto-flow: row; grid-template-columns: repeat(2, 70px); left: calc(8px + env(safe-area-inset-left, 0px)); bottom: calc(8px + var(--safe-b)); }
+	body.touch:has(#combat[hidden]) #party { left: calc(164px + env(safe-area-inset-left, 0px)); right: calc(208px + env(safe-area-inset-right, 0px)); background: none; }
+	body.touch #party .pm { min-width: 0; flex: 0 1 100px; font-size: 11px; }
+	body.touch #minimap { right: calc(10px + env(safe-area-inset-right, 0px)); }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+	body.touch #minimap { width: 120px; height: 120px; }
+}

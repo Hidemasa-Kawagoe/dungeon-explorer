@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 	<meta charset="utf-8" />
-	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 	<title>Dungeon Explorer</title>
 	<link rel="stylesheet" href="./style.css" />
 </head>
@@ -12,8 +12,9 @@
 	<canvas id="minimap" aria-label="ミニマップ" hidden></canvas>
 	<div id="hud" hidden>
 		<div id="floor-label"></div>
-		<div id="help">↑/W 前進 / ↓/S 後ろを向く / ←→/A D 向き変更 / M マップ / C 呪文 / I キャラクター詳細 / Q 街へ戻る<br>1階の出口(扉)に向かって前進すると街へ戻れます</div>
+		<div id="help"><span class="keys">↑/W 前進 / ↓/S 後ろを向く / ←→/A D 向き変更 / M マップ / C 呪文 / I キャラクター詳細 / Q 街へ戻る<br></span>1階の出口(扉)に向かって前進すると街へ戻れます</div>
 	</div>
+	<div id="touch" hidden></div>
 	<div id="combat" hidden></div>
 	<div id="camp" hidden></div>
 	<div id="party" hidden></div>

@@ -1,3 +1,4 @@
+import { keyHint } from "./touch";
 import {
 	MONSTERS, isAlive, knownSpells, slotsLeft, type SpellDef,
 	type Character, type Combat, type Command, type CombatEvent, type Outcome, type Roster,
@@ -133,9 +134,9 @@ export class CombatUI {
 				this.menu.replaceChildren(el("div", "c-who", `◆ ${c.name}  HP ${c.hp}/${c.maxHp}`));
 				const row = el("div", "c-buttons");
 				if (stage === "main") {
-					row.append(button("戦う (F)", () => pickFight()), button("防御 (P)", () => finish({ type: "parry" })));
-					if (knownSpells(c).length > 0) row.append(button("呪文 (S)", () => pickSpell(), castable.length === 0 ? "dim" : ""));
-					row.append(button("逃げる (R)", () => finish("run")));
+					row.append(button(`戦う${keyHint("F")}`, () => pickFight()), button(`防御${keyHint("P")}`, () => finish({ type: "parry" })));
+					if (knownSpells(c).length > 0) row.append(button(`呪文${keyHint("S")}`, () => pickSpell(), castable.length === 0 ? "dim" : ""));
+					row.append(button(`逃げる${keyHint("R")}`, () => finish("run")));
 				} else if (stage === "target") {
 					for (const gi of groups) row.append(button(groupName(gi), () => finish({ type: "fight", group: gi })));
 					row.append(button("戻る", () => go("main"), "back"));

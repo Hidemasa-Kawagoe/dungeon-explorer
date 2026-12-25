@@ -2,6 +2,7 @@ import {
 	CellType, EdgeType, getCell, isEdgeKnown, isVisited,
 	type EdgeKind, type Floor, type PlayerState,
 } from "@dungeon/shared";
+import { isTouch } from "./touch";
 
 export interface MapFloorData {
 	floor: Floor;
@@ -112,7 +113,7 @@ export function drawMap(
 	g.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
 	const f = data.floor;
-	const size = Math.floor(Math.min((window.innerWidth - 80) / f.width, (window.innerHeight - 120) / f.height));
+	const size = Math.floor(Math.min((window.innerWidth - 80) / f.width, (window.innerHeight - (isTouch() ? 170 : 120)) / f.height));
 	const ox = Math.floor((window.innerWidth - size * f.width) / 2);
 	const oy = Math.floor((window.innerHeight - size * f.height) / 2) + 14;
 	paintFloor(g, data, opened, player, entrance, size, ox, oy);
@@ -124,7 +125,7 @@ export function drawMap(
 	g.fillText(`MAP  ${label}`, 16, 12);
 	g.font = "12px system-ui, sans-serif";
 	g.globalAlpha = 0.7;
-	g.fillText("[ ] 階層切替 / M または ESC で戻る", 16, 40);
+	if (!isTouch()) g.fillText("[ ] 階層切替 / M または ESC で戻る", 16, 40);
 	g.globalAlpha = 1;
 }
 

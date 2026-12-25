@@ -1,3 +1,4 @@
+import { keyHint } from "./touch";
 import { isAlive, knownSpells, slotsLeft, type Character, type Roster, type SpellDef } from "@dungeon/shared";
 import * as api from "./api";
 
@@ -83,7 +84,7 @@ export class Camp {
 			}
 			box.append(this.button("戻る", () => { this.spell = null; this.draw(); }, false, "back"));
 		}
-		box.append(this.button("閉じる (Esc)", () => this.close(), false, "back"));
+		box.append(this.button(`閉じる${keyHint("Esc")}`, () => this.close(), false, "back"));
 		this.root.replaceChildren(box);
 	}
 

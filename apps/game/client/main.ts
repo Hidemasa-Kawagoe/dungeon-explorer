@@ -3,6 +3,7 @@ import { formation, type Combat, type Roster } from "@dungeon/shared";
 import * as api from "./api";
 import { Game } from "./game";
 import { Town } from "./town";
+import { initTouch } from "./touch";
 
 const menu = document.getElementById("menu")!;
 const body = document.getElementById("menu-body")!;
@@ -15,6 +16,7 @@ function note(text: string) {
 	body.append(p);
 }
 
+initTouch();
 const sheet = new CharacterSheet();
 
 async function launch(id: string, roster: Roster, combat: Combat | null = null) {
