@@ -1,0 +1,90 @@
+# 参考用シナリオ「忘れられた見張り台」(1階だけで完結)
+# 流れ: 入場 → 老番兵の依頼 → 倉庫で紋章を拾う → 守り手を倒す → 灯台に火をともす → 番兵に報告
+
+# ---- 1. 階に入った時 (onEnter)。@once = 一度だけ ----------------------------
+@scene intro
+@once
+msg 苔むした石段の先に、古い見張り台の地下が広がっていた。
+mono (ここの灯が消えてから、街道には魔物が出るという……)
+wait 0.5
+msg 通路の奥から、かすかに人の声がする。
+set got_started
+@end
+
+# ---- 2. 老番兵 (セルイベント)。状況ごとに台詞を分ける -----------------------
+@scene guard
+@when !flag.quest_done
+add guard_visits 1                  # 数値フラグ: 話しかけた回数
+if flag.beacon_lit
+  goto guard_report
+end
+if flag.quest_accepted
+  goto guard_hint
+end
+if flag.guard_visits >= 2
+  say 老番兵: また来たか。気は変わったかね?
+else
+  say 老番兵: 客とは珍しい。わしはこの見張り台の番をしておった者じゃ。
+end
+choice 頼みを聞きますか?
+  | 引き受ける -> guard_accept
+  | 断る -> guard_refuse
+@end
+
+@scene guard_accept
+set quest_accepted
+say 老番兵: 恩に着る。灯をともすには「見張りの紋章」が要る。
+say 老番兵: 紋章は東の倉庫に置いたままじゃ。
+@end
+
+@scene guard_refuse
+say 老番兵|寂しげ: そうか。無理は言わんよ。
+@end
+
+@scene guard_hint
+if flag.has_crest
+  say 老番兵: おお、紋章を見つけたな。北の灯台へ向かうのじゃ。
+else
+  say 老番兵: 紋章は東の倉庫じゃ。通路を東へ行け。
+end
+@end
+
+@scene guard_report
+say 老番兵|笑顔: 灯が見えたぞ! これで街道も静かになる。
+say 老番兵: 礼を言う。そなたらの名は忘れん。
+mono (老人の姿は、朝の光に溶けるように消えていった)
+set quest_done
+@end
+
+# ---- 3. 倉庫の紋章。@when で取った後は起きない -------------------------------
+@scene crest
+@when !flag.has_crest
+mono (埃の積もった台座に、何かが光っている)
+msg 「見張りの紋章」を手に入れた。
+set has_crest
+if !flag.quest_accepted
+  mono (誰かの持ち物だろうか……)
+end
+@end
+
+# ---- 4. 石碑。何度でも読める ----------------------------------------------
+@scene stone
+msg 石碑にはこう刻まれている。「灯は紋章を持つ者にのみ応える」
+msg 「ただし守り手を退けた後のこと」
+@end
+
+# ---- 5. 灯台。予約フラグ sys.boss.階_x_y でボス撃破を判定する --------------
+@scene beacon
+@when !flag.beacon_lit
+if !sys.boss.0_3_1
+  msg 灯台の周りに、まだ守り手の気配が残っている。
+else
+  if flag.has_crest
+    msg 紋章をかざすと、古い灯に火がともった!
+    set beacon_lit
+    mono (老番兵に知らせよう)
+  else
+    msg 火をともす台座に、紋章の形のくぼみがある。
+  end
+end
+@end
