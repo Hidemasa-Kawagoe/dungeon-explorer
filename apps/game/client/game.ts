@@ -9,7 +9,7 @@ import * as api from "./api";
 import { Camp } from "./camp";
 import type { CharacterSheet } from "./sheet";
 import { CombatUI } from "./combat";
-import { drawMap } from "./mapview";
+import { drawMap, drawMiniMap } from "./mapview";
 import { FloorRenderer } from "./renderer";
 
 type Action = "forward" | "left" | "right" | "back";
@@ -29,6 +29,14 @@ interface Anim {
 	next: PlayerState;
 	action: Action;
 }
+
+/** Cursor keys and W/A/S/D. By physical key (`code`), so keyboard layout and IME state do not matter. */
+const MOVE_KEYS: Readonly<Record<string, Action>> = {
+	ArrowUp: "forward", KeyW: "forward",
+	ArrowLeft: "left", KeyA: "left",
+	ArrowDown: "back", KeyS: "back",
+	ArrowRight: "right", KeyD: "right",
+};
 
 export class Game {
 	private floors: Floor[] = [];
@@ -93,6 +101,7 @@ export class Game {
 		window.addEventListener("pagehide", () => this.flushSave(true));
 		document.addEventListener("visibilitychange", () => document.hidden && this.flushSave(true));
 		this.$("hud").hidden = false;
+		this.$("minimap").hidden = false;
 		this.drawParty();
 		if (this.resume) void this.fight(this.resume);
 		else void this.playScenario(this.player.floor);
@@ -132,9 +141,7 @@ export class Game {
 			if (e.code.startsWith("Arrow") || e.code.startsWith("Page")) e.preventDefault();
 			return;
 		}
-		const action: Action | null =
-			e.code === "ArrowUp" ? "forward" : e.code === "ArrowDown" ? "back"
-			: e.code === "ArrowLeft" ? "left" : e.code === "ArrowRight" ? "right" : null;
+		const action = MOVE_KEYS[e.code] ?? null;
 		if (!action) return;
 		e.preventDefault();
 		if (this.locked) return;
@@ -179,8 +186,20 @@ export class Game {
 		if (this.mode === "explore") {
 			this.renderer.setCamera(this.cam.x, this.cam.y, this.cam.yaw);
 			this.renderer.render();
+			this.updateMiniMap();
 		}
 		requestAnimationFrame((t) => this.frame(t));
+	}
+
+	/** Redraw the corner map only when something it shows has changed. */
+	private miniMapKey = "";
+	private updateMiniMap() {
+		const p = this.player;
+		const key = `${p.floor},${p.x},${p.y},${p.dir},${this.opened.size}`;
+		if (key === this.miniMapKey) return;
+		this.miniMapKey = key;
+		const f = this.floors[p.floor]!;
+		drawMiniMap(this.$("minimap") as HTMLCanvasElement, { floor: f, visited: this.visited.get(f.index)! }, this.opened, p, this.entrance);
 	}
 
 	private finish(a: Anim) {
@@ -405,6 +424,7 @@ export class Game {
 			this.view.hidden = true;
 			this.mapCanvas.hidden = false;
 			this.$("hud").hidden = true;
+			this.$("minimap").hidden = true;
 			this.$("party").hidden = true;
 			this.drawMapView();
 		} else {
@@ -412,6 +432,7 @@ export class Game {
 			this.mapCanvas.hidden = true;
 			this.view.hidden = false;
 			this.$("hud").hidden = false;
+			this.$("minimap").hidden = false;
 			this.$("party").hidden = this.party.length === 0;
 			this.queued = null;
 		}

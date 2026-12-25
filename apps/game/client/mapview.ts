@@ -8,27 +8,18 @@ export interface MapFloorData {
 	visited: Uint8Array;
 }
 
-/** Draw the known part of one floor: visited cells, their 4 edges, icons, and the player. */
-export function drawMap(
-	canvas: HTMLCanvasElement,
+/** Cells, walls, the entrance and the player, with the floor's top-left corner at (ox, oy). */
+function paintFloor(
+	g: CanvasRenderingContext2D,
 	data: MapFloorData,
 	opened: ReadonlySet<string>,
 	player: PlayerState | null,
-	label: string,
-	entrance: PlayerState | null = null,
+	entrance: PlayerState | null,
+	size: number,
+	ox: number,
+	oy: number,
 ) {
-	const dpr = Math.min(window.devicePixelRatio, 2);
-	canvas.width = window.innerWidth * dpr;
-	canvas.height = window.innerHeight * dpr;
-	const g = canvas.getContext("2d")!;
-	g.setTransform(dpr, 0, 0, dpr, 0, 0);
-	g.clearRect(0, 0, window.innerWidth, window.innerHeight);
-
 	const { floor: f, visited } = data;
-	const size = Math.floor(Math.min((window.innerWidth - 80) / f.width, (window.innerHeight - 120) / f.height));
-	const ox = Math.floor((window.innerWidth - size * f.width) / 2);
-	const oy = Math.floor((window.innerHeight - size * f.height) / 2) + 14;
-
 	// faint frame so the player sees how big the floor is
 	g.strokeStyle = "#2a2838";
 	g.lineWidth = 1;
@@ -102,6 +93,29 @@ export function drawMap(
 		g.fill();
 		g.restore();
 	}
+}
+
+/** Draw the known part of one floor: visited cells, their 4 edges, icons, and the player. */
+export function drawMap(
+	canvas: HTMLCanvasElement,
+	data: MapFloorData,
+	opened: ReadonlySet<string>,
+	player: PlayerState | null,
+	label: string,
+	entrance: PlayerState | null = null,
+) {
+	const dpr = Math.min(window.devicePixelRatio, 2);
+	canvas.width = window.innerWidth * dpr;
+	canvas.height = window.innerHeight * dpr;
+	const g = canvas.getContext("2d")!;
+	g.setTransform(dpr, 0, 0, dpr, 0, 0);
+	g.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+	const f = data.floor;
+	const size = Math.floor(Math.min((window.innerWidth - 80) / f.width, (window.innerHeight - 120) / f.height));
+	const ox = Math.floor((window.innerWidth - size * f.width) / 2);
+	const oy = Math.floor((window.innerHeight - size * f.height) / 2) + 14;
+	paintFloor(g, data, opened, player, entrance, size, ox, oy);
 
 	g.fillStyle = "#e8e0d0";
 	g.font = "bold 20px system-ui, sans-serif";
@@ -112,4 +126,25 @@ export function drawMap(
 	g.globalAlpha = 0.7;
 	g.fillText("[ ] 階層切替 / M または ESC で戻る", 16, 40);
 	g.globalAlpha = 1;
+}
+
+/** Side of the mini-map in canvas units, and how many cells it shows across. */
+const MINI_SIZE = 168;
+const MINI_CELLS = 9;
+
+/** The corner map while exploring: the known cells around the player, north up. */
+export function drawMiniMap(
+	canvas: HTMLCanvasElement,
+	data: MapFloorData,
+	opened: ReadonlySet<string>,
+	player: PlayerState,
+	entrance: PlayerState | null = null,
+) {
+	const dpr = Math.min(window.devicePixelRatio, 2);
+	canvas.width = canvas.height = MINI_SIZE * dpr;
+	const g = canvas.getContext("2d")!;
+	g.setTransform(dpr, 0, 0, dpr, 0, 0);
+	const size = MINI_SIZE / MINI_CELLS;
+	const half = MINI_SIZE / 2;
+	paintFloor(g, data, opened, player, entrance, size, half - (player.x + 0.5) * size, half - (player.y + 0.5) * size);
 }
