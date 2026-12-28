@@ -1,5 +1,5 @@
 import {
-	ITEMS, ROOMS, SLOT_NAMES, armorBonus, canUse, innCost, itemDef, reviveChance, reviveCost, sellPrice, BASE_AC,
+	ITEMS, ROOMS, SLOT_NAMES, armorBonus, canUse, innCost, itemDef, lootRows, lootValue, reviveChance, reviveCost, sellPrice, BASE_AC,
 	type ItemDef, type Room,
 	ALIGNMENT_NAMES, CLASSES, FRONT_ROW_SIZE, MAX_PARTY, NAME_MAX, RACES, STAT_KEYS, STAT_NAMES, MAX_STAT,
 	applyAllocation, canEnterDungeon, partyNameOf, PARTY_NAMES, type RankedExpedition, type Rankings, debtOf, loanTotals, netWorth, eligibleClasses, expForLevel, formation,
@@ -258,12 +258,32 @@ export class Town {
 	}
 
 	// ---- shop & equipment ---------------------------------------------------
+	/** Selling the treasures the party brought back. */
+	private lootSection() {
+		const rows = lootRows(this.roster);
+		const redraw = () => this.shop();
+		const sell = (itemId: string, count: number, text: string) => void this.act(api.sellLoot(itemId, count), redraw, () => text);
+		const total = lootValue(this.roster);
+		return [
+			h("h3", {}, "換金アイテム"),
+			...rows.map(({ def, count }) =>
+				h("div", { class: "char" },
+					h("div", { class: "char-name" }, `${def.name} ×${count}`, h("span", { class: "tag dim" }, `1個 ${gold(def.value)}`)),
+					h("div", { class: "char-ops" },
+						h("button", { onclick: () => sell(def.id, 1, `${def.name}を ${gold(def.value)} で売った`) }, "1個売る"),
+						count > 1 ? h("button", { onclick: () => sell(def.id, count, `${def.name}×${count}を ${gold(def.value * count)} で売った`) }, "全部売る") : null))),
+			rows.length === 0
+				? h("div", { class: "note" }, "換金できるアイテムはありません。宝箱やモンスターから手に入ります。")
+				: h("button", { onclick: () => void this.act(api.sellLoot(), redraw, () => `まとめて ${gold(total)} で換金した`) }, `すべて換金する(+${gold(total)})`),
+		];
+	}
+
 	private shopChar: string | null = null;
 
 	private shop() {
 		const chars = this.roster.characters;
 		if (chars.length === 0) {
-			this.render("商店", this.goldLine(), h("div", { class: "note" }, "キャラクターがいません。"), h("button", { class: "back", onclick: () => this.home() }, "戻る"));
+			this.render("商店", this.goldLine(), ...this.lootSection(), h("div", { class: "note" }, "キャラクターがいません。"), h("button", { class: "back", onclick: () => this.home() }, "戻る"));
 			return;
 		}
 		const c = chars.find((x) => x.id === this.shopChar) ?? chars[0]!;
@@ -288,7 +308,7 @@ export class Town {
 				h("div", { class: "char-ops" },
 					h("button", { disabled: this.roster.gold < d.price || c.items.length >= 8, onclick: () => void this.act(api.buy(c.id, d.id), redraw, () => `${d.name}を買った`) }, `買う ${d.price}G`))));
 		this.render(
-			"商店", this.goldLine(), picker,
+			"商店", this.goldLine(), ...this.lootSection(), picker,
 			h("div", { class: "note" }, `${describe(c)} / AC ${BASE_AC - armorBonus(c.items)} / 持ち物 ${c.items.length}/8`),
 			h("h3", {}, "持ち物"),
 			...(mine.some(Boolean) ? mine : [h("div", { class: "note" }, "何も持っていません。")]),

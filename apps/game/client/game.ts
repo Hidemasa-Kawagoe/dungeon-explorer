@@ -1,7 +1,7 @@
 import { ScenarioPlayer } from "./scenario";
 import {
 	maxSlots,
-	hasAnyVisited, markVisited, moveForward, packVisited, reconcileSave, resolveArrival,
+	hasAnyVisited, markVisited, treasureDef, moveForward, packVisited, reconcileSave, resolveArrival,
 	entranceOf, isAtExit, takeStairs, turnAround, turnLeft, turnRight,
 	type Character, type Combat, type DungeonManifest, type Roster, type Floor, type PlayerState,
 } from "@dungeon/shared";
@@ -81,9 +81,10 @@ export class Game {
 
 	async start() {
 		const m = this.manifest;
-		const [floors, save] = await Promise.all([
+		const [floors, save, chests] = await Promise.all([
 			Promise.all(m.floors.map((f) => api.getFloor(m.id, f.index, m.revision))),
 			api.getSave(m.id).catch(() => null),
+			api.openedChests(m.id).catch(() => ({ opened: [] })),
 		]);
 		this.floors = floors;
 		this.entrance = entranceOf(floors[0]!, m.startPoint) ?? m.startPoint;
@@ -91,7 +92,7 @@ export class Game {
 		// coming in from town starts at the entrance; only a fight being resumed keeps the saved spot
 		this.player = this.resume ? p.position : { ...this.entrance };
 		this.visited = p.visited;
-		this.opened = p.openedChests;
+		this.opened = new Set(chests.opened); // the server decides which chests are already empty
 		this.inventory = p.inventory;
 		this.enterFloor(this.player.floor);
 		this.cam = { x: this.player.x, y: this.player.y, yaw: -this.player.dir * (Math.PI / 2) };
@@ -256,17 +257,28 @@ export class Game {
 		const f = this.floors[this.player.floor]!;
 		const r = resolveArrival(f, this.player, this.opened);
 		if (r.openChest) {
-			this.opened.add(r.openChest);
-			this.renderer.setChestOpened(r.openChest);
-			this.toast("宝箱を回収した!");
-			this.saveNow();
-			void this.checkEncounter();
+			void this.openChest(r.openChest);
 		} else if (r.stairs) {
 			void this.changeFloor(r.stairs);
 		} else {
 			this.saveSoon();
 			void this.afterStep();
 		}
+	}
+
+	/** The server says what was in the chest. If it cannot be reached the chest stays shut. */
+	private async openChest(key: string) {
+		const { floor, x, y } = this.player;
+		const res = await api.openChest(this.manifest.id, floor, x, y);
+		if (res.ok) {
+			this.opened.add(key);
+			this.renderer.setChestOpened(key);
+			this.setRoster(res.roster);
+			const item = treasureDef(res.itemId);
+			this.toast(item ? `宝箱から${item.name}を手に入れた!(換金額 ${item.value}G)` : "宝箱は空だった", 3000);
+			this.saveNow();
+		} else this.toast(res.error, 3000);
+		await this.checkEncounter();
 	}
 
 	// ---- cell events -------------------------------------------------------

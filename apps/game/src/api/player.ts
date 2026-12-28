@@ -1,4 +1,4 @@
-import { ID_PATTERN, eventKey, eventProblem, encounterProblem } from "@dungeon/shared";
+import { ID_PATTERN, CellType, chestKey, getCell, inBounds, eventKey, eventProblem, encounterProblem } from "@dungeon/shared";
 import { loadFloor, loadManifest, loadScenario } from "../dungeonData";
 import { issueCode, redeemCode } from "./recovery";
 import { error, json, readJson, sameOrigin } from "../http";
@@ -31,6 +31,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
  * /api/player/temple                POST   {characterId} revive (server rolls the dice)
  * /api/player/shop/buy              POST   {characterId, itemId}
  * /api/player/shop/sell             POST   {characterId, index}
+ * /api/player/shop/sell-loot        POST   {itemId?, count?} sell treasures (no itemId = all of them)
+ * /api/player/chest                 GET    ?dungeonId= chests already emptied | POST {dungeonId, floor, x, y}
  * /api/player/cast                  POST   {casterId, spellId, targetId} heal/revive outside battle
  * /api/player/equip                 POST   {characterId, index} toggle equip
  * /api/player/step                  POST   {dungeonId, floor} one step taken; may start a fight
@@ -56,6 +58,11 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 	if (a === "expedition" && !id && method === "GET") {
 		await stub(env, who).publishExpeditions(who.playerId).catch((e) => console.error("publish failed", e));
 		return json(await env.LEADERBOARD.getByName("global").rankings(who.playerId), noStore);
+	}
+	if (a === "chest" && !id && method === "GET") {
+		const dungeonId = new URL(request.url).searchParams.get("dungeonId");
+		if (!dungeonId || !ID_PATTERN.test(dungeonId)) return error(400, "dungeonId が不正です");
+		return json({ opened: await stub(env, who).openedChests(dungeonId) }, noStore);
 	}
 	if (method === "GET" || method === "HEAD") return error(405, "method not allowed");
 	if (!sameOrigin(request)) return error(403, "cross-origin request rejected");
@@ -96,6 +103,26 @@ export async function handlePlayer(request: Request, env: Env, who: PlayerIdenti
 		if (body instanceof Response) return body;
 		if (!isObj(body)) return error(400, "body must be an object");
 		return fromResult(await stub(env, who).loan(body.kind, body.amount));
+	}
+
+	if (a === "shop" && id === "sell-loot" && rest.length === 2 && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		return fromResult(await stub(env, who).sellLoot(body.itemId, body.count));
+	}
+
+	if (a === "chest" && !id && method === "POST") {
+		const body = await readJson(request, MAX_BODY);
+		if (body instanceof Response) return body;
+		if (!isObj(body)) return error(400, "body must be an object");
+		const { dungeonId, floor, x, y } = body;
+		if (typeof dungeonId !== "string" || !ID_PATTERN.test(dungeonId)) return error(400, "dungeonId が不正です");
+		if (![floor, x, y].every((n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 64)) return error(400, "座標が不正です");
+		const f = await loadFloor(env, dungeonId, floor as number);
+		if (!f || !inBounds(f, x as number, y as number) || getCell(f, x as number, y as number) !== CellType.CHEST) return error(400, "宝箱がありません");
+		const contents = f.chests[chestKey(x as number, y as number)]?.contents;
+		return fromResult(await stub(env, who).openChest(dungeonId, floor as number, x as number, y as number, contents));
 	}
 
 	if (a === "shop" && (id === "buy" || id === "sell") && rest.length === 2 && method === "POST") {

@@ -66,6 +66,10 @@ export const revive = (characterId: string) =>
 	send<{ roster: Roster; outcome: "revived" | "ashes" | "lost"; message: string }>("/temple", "POST", { characterId });
 export const buy = (characterId: string, itemId: string) => send<{ roster: Roster }>("/shop/buy", "POST", { characterId, itemId });
 export const sell = (characterId: string, index: number) => send<{ roster: Roster }>("/shop/sell", "POST", { characterId, index });
+export const sellLoot = (itemId?: string, count?: number) => send<{ roster: Roster }>("/shop/sell-loot", "POST", { itemId, count });
+export const openedChests = (dungeonId: string) => get<{ opened: string[] }>(`/api/player/chest?dungeonId=${dungeonId}`);
+export const openChest = (dungeonId: string, floor: number, x: number, y: number) =>
+	send<{ itemId: string | null; roster: Roster }>("/chest", "POST", { dungeonId, floor, x, y });
 export const toggleEquip = (characterId: string, index: number) => send<{ roster: Roster }>("/equip", "POST", { characterId, index });
 export const step = (dungeonId: string, floor: number) =>
 	send<{ encounter: boolean; combat: Combat | null }>("/step", "POST", { dungeonId, floor });

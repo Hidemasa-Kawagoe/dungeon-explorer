@@ -1,7 +1,7 @@
 import { keyHint } from "./touch";
 import {
 	ALIGNMENT_NAMES, CLASSES, FRONT_ROW_SIZE, MAX_ITEMS, MAX_LEVEL, RACES, SLOT_NAMES, STAT_KEYS, STAT_NAMES,
-	armorClass, attackProfile, expForLevel, itemDef, knownSpells, maxSlots, slotsLeft,
+	armorClass, attackProfile, expForLevel, itemDef, lootRows, knownSpells, maxSlots, slotsLeft,
 	type Character, type Roster,
 } from "@dungeon/shared";
 
@@ -114,6 +114,13 @@ export class CharacterSheet {
 		box.append(el("h3", "", `持ち物 ${c.items.length}/${MAX_ITEMS}`), this.items(c));
 		const spells = this.spells(c);
 		if (spells) box.append(el("h3", "", "呪文"), spells);
+
+		const bag = lootRows(roster);
+		if (bag.length > 0) {
+			const list = el("ul", "sheet-list");
+			list.append(...bag.map((r) => el("li", "", `${r.def.name} ×${r.count}(${r.def.value * r.count}G)`)));
+			box.append(el("h3", "", "換金アイテム(パーティ共有)"), list);
+		}
 
 		box.append(this.button(`閉じる${keyHint("Esc")}`, () => this.close()));
 		this.root.replaceChildren(box);

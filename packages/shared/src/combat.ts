@@ -12,6 +12,7 @@ import {
 import { createRng } from "./rng";
 import { armorBonus, equippedWeapon, itemDef } from "./items";
 import { giveDrop } from "./services";
+import { treasureDef, type Loot } from "./treasure";
 import type { EncounterConfig } from "./events";
 import { growSlots, spellDef, spellProblem } from "./spells";
 
@@ -46,19 +47,21 @@ export interface MonsterDef {
 	group: [min: number, max: number];
 	/** Rolled once per defeated group. */
 	drops?: { itemId: string; chance: number }[];
+	/** The treasure each defeated monster may leave: at most one per monster, first hit wins. */
+	loot?: { itemId: string; chance: number }[];
 }
 
 export const MONSTERS: Readonly<Record<string, MonsterDef>> = Object.fromEntries(
 	(
 		[
-			{ id: "slime", name: "スライム", glyph: "🟢", hp: { n: 1, d: 8 }, ac: 9, level: 1, agi: 4, exp: 12, gold: { n: 1, d: 6 }, attacks: [{ n: 1, d: 3 }], group: [2, 5] },
-			{ id: "rat", name: "大ネズミ", glyph: "🐀", hp: { n: 1, d: 6 }, ac: 8, level: 1, agi: 8, exp: 10, gold: { n: 0, d: 1 }, attacks: [{ n: 1, d: 3 }], group: [2, 6] },
-			{ id: "kobold", name: "コボルド", glyph: "🦎", hp: { n: 1, d: 8, plus: 2 }, ac: 7, level: 2, agi: 6, exp: 25, gold: { n: 1, d: 10 }, attacks: [{ n: 1, d: 6 }], group: [1, 4] },
-			{ id: "goblin", name: "ゴブリン", glyph: "👺", hp: { n: 2, d: 6 }, ac: 7, level: 2, agi: 7, exp: 35, gold: { n: 2, d: 6 }, attacks: [{ n: 1, d: 6 }], group: [2, 4], drops: [{ itemId: "dagger", chance: 0.15 }, { itemId: "cloth_robe", chance: 0.1 }] },
-			{ id: "skeleton", name: "骸骨兵", glyph: "💀", hp: { n: 2, d: 8 }, ac: 6, level: 3, agi: 5, exp: 60, gold: { n: 2, d: 8 }, attacks: [{ n: 1, d: 8 }], group: [1, 4], drops: [{ itemId: "short_sword", chance: 0.12 }, { itemId: "wood_shield", chance: 0.1 }] },
-			{ id: "bat", name: "吸血コウモリ", glyph: "🦇", hp: { n: 2, d: 4 }, ac: 5, level: 3, agi: 12, exp: 70, gold: { n: 0, d: 1 }, attacks: [{ n: 1, d: 4 }, { n: 1, d: 4 }], group: [2, 4] },
-			{ id: "orc", name: "オーク", glyph: "👹", hp: { n: 3, d: 8, plus: 2 }, ac: 5, level: 4, agi: 6, exp: 110, gold: { n: 3, d: 8 }, attacks: [{ n: 1, d: 10 }], group: [1, 3], drops: [{ itemId: "war_hammer", chance: 0.1 }, { itemId: "chain_mail", chance: 0.06 }] },
-			{ id: "ogre", name: "オーガ", glyph: "🧌", hp: { n: 5, d: 8, plus: 5 }, ac: 4, level: 6, agi: 5, exp: 300, gold: { n: 5, d: 10 }, attacks: [{ n: 2, d: 6 }], group: [1, 2], drops: [{ itemId: "long_sword", chance: 0.12 }, { itemId: "plate_armor", chance: 0.05 }, { itemId: "iron_shield", chance: 0.1 }] },
+			{ id: "slime", name: "スライム", glyph: "🟢", hp: { n: 1, d: 8 }, ac: 9, level: 1, agi: 4, exp: 12, gold: { n: 1, d: 6 }, attacks: [{ n: 1, d: 3 }], group: [2, 5], loot: [{ itemId: "slime_jelly", chance: 0.3 }] },
+			{ id: "rat", name: "大ネズミ", glyph: "🐀", hp: { n: 1, d: 6 }, ac: 8, level: 1, agi: 8, exp: 10, gold: { n: 0, d: 1 }, attacks: [{ n: 1, d: 3 }], group: [2, 6], loot: [{ itemId: "beast_fang", chance: 0.25 }] },
+			{ id: "kobold", name: "コボルド", glyph: "🦎", hp: { n: 1, d: 8, plus: 2 }, ac: 7, level: 2, agi: 6, exp: 25, gold: { n: 1, d: 10 }, attacks: [{ n: 1, d: 6 }], group: [1, 4], loot: [{ itemId: "silver_ring", chance: 0.04 }, { itemId: "old_coin", chance: 0.3 }] },
+			{ id: "goblin", name: "ゴブリン", glyph: "👺", hp: { n: 2, d: 6 }, ac: 7, level: 2, agi: 7, exp: 35, gold: { n: 2, d: 6 }, attacks: [{ n: 1, d: 6 }], group: [2, 4], drops: [{ itemId: "dagger", chance: 0.15 }, { itemId: "cloth_robe", chance: 0.1 }], loot: [{ itemId: "silver_ring", chance: 0.08 }, { itemId: "old_coin", chance: 0.3 }] },
+			{ id: "skeleton", name: "骸骨兵", glyph: "💀", hp: { n: 2, d: 8 }, ac: 6, level: 3, agi: 5, exp: 60, gold: { n: 2, d: 8 }, attacks: [{ n: 1, d: 8 }], group: [1, 4], drops: [{ itemId: "short_sword", chance: 0.12 }, { itemId: "wood_shield", chance: 0.1 }], loot: [{ itemId: "carved_idol", chance: 0.06 }, { itemId: "silver_ring", chance: 0.15 }] },
+			{ id: "bat", name: "吸血コウモリ", glyph: "🦇", hp: { n: 2, d: 4 }, ac: 5, level: 3, agi: 12, exp: 70, gold: { n: 0, d: 1 }, attacks: [{ n: 1, d: 4 }, { n: 1, d: 4 }], group: [2, 4], loot: [{ itemId: "bat_wing", chance: 0.35 }] },
+			{ id: "orc", name: "オーク", glyph: "👹", hp: { n: 3, d: 8, plus: 2 }, ac: 5, level: 4, agi: 6, exp: 110, gold: { n: 3, d: 8 }, attacks: [{ n: 1, d: 10 }], group: [1, 3], drops: [{ itemId: "war_hammer", chance: 0.1 }, { itemId: "chain_mail", chance: 0.06 }], loot: [{ itemId: "amber", chance: 0.1 }, { itemId: "carved_idol", chance: 0.15 }] },
+			{ id: "ogre", name: "オーガ", glyph: "🧌", hp: { n: 5, d: 8, plus: 5 }, ac: 4, level: 6, agi: 5, exp: 300, gold: { n: 5, d: 10 }, attacks: [{ n: 2, d: 6 }], group: [1, 2], drops: [{ itemId: "long_sword", chance: 0.12 }, { itemId: "plate_armor", chance: 0.05 }, { itemId: "iron_shield", chance: 0.1 }], loot: [{ itemId: "gold_goblet", chance: 0.08 }, { itemId: "raw_sapphire", chance: 0.2 }] },
 		] satisfies MonsterDef[]
 	).map((m) => [m.id, m]),
 );
@@ -210,7 +213,7 @@ export interface RoundResult {
 	outcome: Outcome;
 	events: CombatEvent[];
 	/** gold is the party total (added to the shared funds by the caller). */
-	rewards?: { exp: number; gold: number };
+	rewards?: { exp: number; gold: number; loot: Loot };
 }
 
 /** Chance that an attack lands. `ac` is the target's armor class (lower = better armor). */
@@ -479,7 +482,16 @@ export function resolveRound(combatIn: Combat, partyIn: Character[], input: Roun
 				break; // at most one drop per group
 			}
 		}
-		return finish("victory", { rewards: { exp: shareExp, gold } });
+		const loot: Loot = {};
+		for (const g of combat.groups) {
+			const table = MONSTERS[g.monsterId]!.loot ?? [];
+			for (let i = 0; i < g.members.length; i++) {
+				const hit = table.find((t) => rng() < t.chance);
+				if (hit) loot[hit.itemId] = (loot[hit.itemId] ?? 0) + 1;
+			}
+		}
+		for (const [id, n] of Object.entries(loot)) say("info", `${treasureDef(id)!.name}×${n} を手に入れた(換金用)`);
+		return finish("victory", { rewards: { exp: shareExp, gold, loot } });
 	}
 
 	return finish("ongoing");

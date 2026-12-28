@@ -91,6 +91,8 @@ export interface Roster {
 	party: string[];
 	/** One of PARTY_NAMES; absent until chosen. */
 	partyName?: string;
+	/** Treasures waiting to be sold (item id -> count), shared by the party. */
+	loot?: Record<string, number>;
 	/** Running totals of the town loans; absent until the first one. */
 	loan?: { borrowed: number; repaid: number; count: number };
 }

@@ -1,8 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-	ENCOUNTER_RATE, ID_PATTERN, applyLoan, type LoanEntry, partyNameOf, setPartyName, debtOf, type ExpeditionRecord, bossFlag, generateFixedEncounter, encounterTableFor, addCharacter, buyItem, castField, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
+	ENCOUNTER_RATE, ID_PATTERN, applyLoan, type LoanEntry, partyNameOf, setPartyName, debtOf, type ExpeditionRecord, bossFlag, openedChestKey, generateFixedEncounter, encounterTableFor, addCharacter, buyItem, castField, createCharacter, createRng, deleteCharacter, emptyRoster, generateEncounter,
 	isAlive, normalizeRoster, parseRoundInput, renameCharacter, resolveRound, reviveAtTemple, rollBonus, rollEncounterStep,
-	sellItem, setParty, stayAtInn, toggleEquip, canStart, runScene, runChoice, SCN_LIMITS,
+	sellItem, sellLoot, addLoot, chestTreasure, setParty, stayAtInn, toggleEquip, canStart, runScene, runChoice, SCN_LIMITS,
 	type CellEvent, type Pending, type RunResult, type Scenario, type Step, type FlagEnv, type Character, type Combat, type Destination, type EncounterConfig, type CombatEvent, type CreateInput, type Outcome, type Roster,
 } from "@dungeon/shared";
 
@@ -108,7 +108,10 @@ export class PlayerDO extends DurableObject<Env> {
 			const i = roster.characters.findIndex((c) => c.id === updated.id);
 			if (i >= 0) roster.characters[i] = updated;
 		}
-		if (r.rewards) roster.gold += r.rewards.gold;
+		if (r.rewards) {
+			roster.gold += r.rewards.gold;
+			addLoot(roster, r.rewards.loot);
+		}
 		if (r.outcome === "victory" && combat.fixed) this.markCleared(combat.dungeonId, combat.fixed);
 		if (r.outcome === "wipe") roster.gold = Math.floor(roster.gold / 2);
 		this.save(roster);
@@ -268,6 +271,35 @@ export class PlayerDO extends DurableObject<Env> {
 	sellItem(characterId: unknown, index: unknown) {
 		return this.service((r) => sellItem(r, characterId, index), true);
 	}
+	sellLoot(itemId: unknown, count: unknown) {
+		return this.service((r) => sellLoot(r, itemId, count), true);
+	}
+
+	/** Chests of this dungeon the player has already emptied, as "floor:x,y". */
+	openedChests(dungeonId: string): string[] {
+		const v = this.ctx.storage.kv.get<string[]>(`chests:${dungeonId}`);
+		return Array.isArray(v) ? v : [];
+	}
+
+	/**
+	 * Empty a chest that the published floor really has (the Worker has checked). Each one pays out
+	 * once per player, and only to a party that is down in that dungeon.
+	 */
+	openChest(dungeonId: string, floor: number, x: number, y: number, contents: string | undefined): Result<{ itemId: string | null; roster: Roster }> {
+		if (this.loadCombat()) return { ok: false, error: BUSY };
+		if (this.ctx.storage.kv.get<Active>(ACTIVE_KEY)?.dungeonId !== dungeonId) return { ok: false, error: "このダンジョンを探索中ではありません" };
+		const roster = this.load();
+		const opened = this.openedChests(dungeonId);
+		const key = openedChestKey(floor, x, y);
+		if (opened.includes(key)) return { ok: true, itemId: null, roster };
+		const item = chestTreasure(floor, contents, createRng(randomSeed()));
+		addLoot(roster, { [item.id]: 1 });
+		this.save(roster);
+		this.ctx.storage.kv.put(`chests:${dungeonId}`, [...opened, key]);
+		this.reachFloor(dungeonId, floor);
+		return { ok: true, itemId: item.id, roster };
+	}
+
 	toggleEquip(characterId: unknown, index: unknown) {
 		return this.service((r) => toggleEquip(r, characterId, index));
 	}

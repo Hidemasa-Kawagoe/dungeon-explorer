@@ -276,3 +276,26 @@ describe("equipment in combat", () => {
 		expect(dropped).toBeGreaterThan(0);
 	});
 });
+
+describe("treasure drops", () => {
+	it("victories leave treasures, counted in the rewards and announced", () => {
+		let total = 0;
+		for (let seed = 1; seed <= 20; seed++) {
+			let c = combat({ seed, groups: [{ monsterId: "slime", members: [{ hp: 1, maxHp: 1 }, { hp: 1, maxHp: 1 }] }] });
+			let p = party();
+			for (let round = 0; round < 20; round++) {
+				const r = resolveRound(c, p, fightAll);
+				p = r.party;
+				if (r.outcome === "victory") {
+					const n = r.rewards!.loot.slime_jelly ?? 0;
+					expect(n).toBeLessThanOrEqual(2);
+					expect(r.events.some((e) => e.text.startsWith("粘液の小瓶"))).toBe(n > 0);
+					total += n;
+					break;
+				}
+				c = r.combat!;
+			}
+		}
+		expect(total).toBeGreaterThan(0);
+	});
+});

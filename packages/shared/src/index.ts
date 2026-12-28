@@ -12,6 +12,7 @@ export * from "./editing";
 export * from "./rpg";
 export * from "./combat";
 export * from "./items";
+export * from "./treasure";
 export * from "./services";
 export * from "./spells";
 export * from "./events";
